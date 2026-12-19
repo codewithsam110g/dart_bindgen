@@ -64,7 +64,7 @@ describe("nullable dynamic in its commented form (E-17)", () => {
   test("a nullable unrepresentable type gets a bare alias, not `Alias?`", async () => {
     const { content } = await Transpiler.transpileFromString(
       "declare var k: keyof Box<string> | null;",
-      { fileName: "t.d.ts" },
+      { fileName: "t.d.ts", target: "package:js" },
     );
 
     expect(content).toMatch(/external KeyOfBoxStringNull get k;/);
@@ -89,7 +89,7 @@ describe("degenerate unions (T-15)", () => {
 
     const { content } = await Transpiler.transpileFromString(
       "declare var x: null | undefined;",
-      { fileName: "t.d.ts" },
+      { fileName: "t.d.ts", target: "package:js" },
     );
     expect(content).toContain("external dynamic get x;");
     expect(content).not.toContain("// ERROR emitting");
@@ -102,7 +102,7 @@ describe("the empty type literal (T-16)", () => {
   test("{} is dynamic, and mints no symbol", async () => {
     const { content } = await Transpiler.transpileFromString(
       "declare var y: {};\ntype Empty = {};",
-      { fileName: "t.d.ts" },
+      { fileName: "t.d.ts", target: "package:js" },
     );
 
     expect(content).toContain("external dynamic get y;");
@@ -178,7 +178,7 @@ describe("intersections reach the output (T-09)", () => {
   test("no intersection reaches the output as bare dynamic", async () => {
     const { content } = await Transpiler.transpileFromString(
       "declare function f(): Foo & Bar;",
-      { fileName: "t.d.ts" },
+      { fileName: "t.d.ts", target: "package:js" },
     );
 
     expect(content).toContain("external Foo /* Foo&Bar */ f();");

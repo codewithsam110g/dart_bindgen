@@ -16,6 +16,7 @@ describe("transpileFromString", () => {
   test("emits an external binding for a declared variable", async () => {
     const result = await Transpiler.transpileFromString(
       "declare var a: number;",
+      { target: "package:js" },
     );
 
     expect(result.errors).toEqual([]);

@@ -17,7 +17,7 @@ import { withTestProgram } from "../linker/test-program";
 /** A one-file program: the Dart text and the backend diagnostics, `[code] message`. */
 async function program(source: string): Promise<{ text: string; diagnostics: string[] }> {
   let out = { text: "", diagnostics: [] as string[] };
-  await withTestProgram({ "lib.d.ts": source }, {}, ({ dart, diagnostics }) => {
+  await withTestProgram({ "lib.d.ts": source }, { target: "package:js" }, ({ dart, diagnostics }) => {
     out = { text: dart.get("lib.d.ts")!, diagnostics };
   });
   return out;
@@ -261,7 +261,7 @@ describe("a subclass inherits the generic construct signature through its herita
           "export declare class Sub extends Foo<Item> {}",
         ].join("\n"),
       },
-      {},
+      { target: "package:js" },
       ({ dart, diagnostics }) => {
         expect(declarationOf(dart.get("sub.d.ts")!, /class Sub extends/)).toContain("external Sub(Item x);");
         expect(diagnostics).toEqual([]);
@@ -290,7 +290,7 @@ describe("the diagnostic is counted by default and itemized with -lv", () => {
         "export declare var Foo: { new <U>(x: U): Foo<U> };",
       ].join("\n"),
     );
-    const rendered = await new Transpiler({ files: [file], outDir: join(root, "out") }).render();
+    const rendered = await new Transpiler({ files: [file], outDir: join(root, "out"), target: "package:js" }).render();
     const lines: string[] = [];
     for (const stream of ["log", "warn", "error"] as const) {
       vi.spyOn(console, stream).mockImplementation((...args: unknown[]) => {

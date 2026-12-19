@@ -122,6 +122,9 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
       await new Transpiler({
         files: files.map((file) => resolve(file)),
         outDir: join(root, "lib", set),
+        // The Dart gate is the package:js gate: its baseline is exact, so the
+        // target is named rather than inherited from the default (D-27).
+        target: "package:js",
         ...(JS_ROOTS[set] ? { jsRoot: JS_ROOTS[set] } : {}),
       }).transpile();
     }
@@ -153,6 +156,7 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
     await new Transpiler({
       files: Object.keys(hostile).map((name) => join(sources, name)),
       outDir: join(text, "lib", "hostile"),
+      target: "package:js",
     }).transpile();
     // The same fixture under a root: its hostile export aliases are routes `package:js` cannot express (HD-27),
     // so they are bound through js_util with the alias as a Dart string.
@@ -160,16 +164,19 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
       files: Object.keys(hostile).map((name) => join(sources, name)),
       outDir: join(text, "lib", "hostile_root"),
       jsRoot: "Root",
+      target: "package:js",
     }).transpile();
     await new Transpiler({
       files: [resolve(`${TEXT}/runtime/probe.d.ts`)],
       outDir: join(text, "lib", "keys"),
+      target: "package:js",
     }).transpile();
     // Keys package:js cannot express (HD-26): the same input bare and under a root, and a program for each.
     for (const [dir, jsRoot] of [["jsutil", undefined], ["jsutil_root", "Root"]] as const) {
       await new Transpiler({
         files: [resolve(`${TEXT}/jsutil/probe.d.ts`)],
         outDir: join(text, "lib", dir),
+        target: "package:js",
         ...(jsRoot ? { jsRoot } : {}),
       }).transpile();
     }
@@ -178,6 +185,7 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
       await new Transpiler({
         files: ["probe", "barrel", "cross"].map((file) => resolve(`${TEXT}/jsroutes/${file}.d.ts`)),
         outDir: join(text, "lib", dir),
+        target: "package:js",
         ...(jsRoot ? { jsRoot } : {}),
       }).transpile();
     }

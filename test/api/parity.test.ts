@@ -203,7 +203,14 @@ describe.skipIf(!ENABLED)("the CLI prints and writes what 1.1.1 does", () => {
     const outNew = join(scratch, `${slug}-new`);
     const directory = cwd?.();
     const old = node(OLD_CLI, args().map((arg) => (arg === "OUT" ? outOld : arg)), directory);
-    const next = node(nextCli, args().map((arg) => (arg === "OUT" ? outNew : arg)), directory);
+    // 1.1.1's default was package:js; the new default is js_interop (D-43). A
+    // case that omits --target therefore compares 1.1.1 with no flag against
+    // the new CLI given --target package:js: 1.1.1's default is the new code's
+    // explicit flag, and `--target package:js` gives the output the old default
+    // gave, byte for byte.
+    const given = args();
+    const nextArgs = given.includes("--target") ? given : [...given, "--target", "package:js"];
+    const next = node(nextCli, nextArgs.map((arg) => (arg === "OUT" ? outNew : arg)), directory);
     // Not a vacuous pass: where the type roots decide, 1.1.1 resolves the reference.
     if (cwd) expect(old.stdout).toContain("Module resolution: 0 unresolved references");
     expect({ status: next.status, stdout: normalize(next.stdout, outNew), stderr: normalize(next.stderr, outNew) }).toEqual({
@@ -212,5 +219,23 @@ describe.skipIf(!ENABLED)("the CLI prints and writes what 1.1.1 does", () => {
       stderr: normalize(old.stderr, outOld),
     });
     if (writes) expect(tree(outNew)).toEqual(mapped(tree(outOld)));
+  }, 300_000);
+
+  /**
+   * The new CLI's own default (D-43): running it with no --target writes the
+   * same files as running it with --target js_interop — the default is the
+   * js_interop backend, not a second code path.
+   */
+  test("the new CLI with no --target writes what --target js_interop writes", () => {
+    const outDefault = join(scratch, "default-no-flag");
+    const outExplicit = join(scratch, "explicit-js-interop");
+    const inputs = ["-d", "def_files/h3/h3.d.ts"];
+    const plain = node(nextCli, [...inputs, "-o", outDefault]);
+    const explicit = node(nextCli, [...inputs, "-o", outExplicit, "--target", "js_interop"]);
+    expect(plain.status, plain.stderr).toBe(0);
+    expect(explicit.status, explicit.stderr).toBe(0);
+    const files = tree(outDefault);
+    expect(Object.keys(files).length).toBeGreaterThan(0);
+    expect(files).toEqual(tree(outExplicit));
   }, 300_000);
 });

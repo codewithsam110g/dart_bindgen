@@ -12,7 +12,7 @@ import { createTypeNodeInContext } from "../test-helper";
  */
 
 const dart = async (source: string) => {
-  const result = await Transpiler.transpileFromString(source, { fileName: "/lib.d.ts" });
+  const result = await Transpiler.transpileFromString(source, { fileName: "/lib.d.ts", target: "package:js" });
   expect(result.errors).toEqual([]);
   return result.content;
 };

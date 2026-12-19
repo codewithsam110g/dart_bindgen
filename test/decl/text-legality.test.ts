@@ -7,9 +7,20 @@ import { parseEnum } from "../../src/engine/parser/enum";
 import { parseType } from "../../src/engine/parser/type/type";
 import { TypeKind } from "../../src/ir/type";
 import { codeOnly, fileNameMatrix, hostileFiles, injectedNames, MARKERS, TERMINATORS } from "../dart/hostile-text";
-import { withTestProgram } from "../linker/test-program";
+import { withTestProgram as withTestProgramDefault, type TestProgram, type TestProgramOptions } from "../linker/test-program";
 import { createStatementNode, createTypeNode } from "../test-helper";
 import * as ts from "ts-morph";
+
+/**
+ * Every test here asserts the package:js shape — the shape the default produced
+ * before D-43 moved it — so the target is named once here rather than left to
+ * the default at every call.
+ */
+const withTestProgram = <T>(
+  sources: Record<string, string>,
+  options: TestProgramOptions,
+  run: (program: TestProgram) => Promise<T> | T,
+): Promise<T> => withTestProgramDefault(sources, { ...options, target: "package:js" }, run);
 
 /**
  * Text and URI legality (HG-5): whatever text a declaration file contains,
@@ -25,7 +36,7 @@ const LS = String.fromCharCode(0x2028);
 const PS = String.fromCharCode(0x2029);
 
 const dart = async (source: string, fileName = "/lib.d.ts") => {
-  const result = await Transpiler.transpileFromString(source, { fileName });
+  const result = await Transpiler.transpileFromString(source, { fileName, target: "package:js" });
   expect(result.errors).toEqual([]);
   return result.content;
 };

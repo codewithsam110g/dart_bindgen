@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { readFileSync } from "fs";
+import { resolve } from "path";
 import {
   createMemoryFileSystem,
   DartBindgenError,
@@ -13,6 +15,18 @@ const run = (files: Record<string, string>, inputs: string[], extra: Partial<Gen
   generate({ fileSystem: createMemoryFileSystem(files), inputs, ...extra });
 
 afterEach(() => vi.restoreAllMocks());
+
+describe("the default output target (D-43)", () => {
+  test("generate() without a target writes dart:js_interop output", async () => {
+    const source = readFileSync(resolve("def_files/h3/h3.d.ts"), "utf-8");
+    const result = await run({ "/p/h3.d.ts": source }, ["/p/h3.d.ts"]);
+    expect(result.ok).toBe(true);
+    const file = result.files.find((f) => f.path === "h3.dart");
+    expect(file).toBeDefined();
+    expect(file!.content).toContain("extension type");
+    expect(file!.content).toContain("import 'dart:js_interop';");
+  });
+});
 
 describe("a successful run", () => {
   test("returns the Dart library, ok, with no diagnostics", async () => {
@@ -59,11 +73,11 @@ describe("a successful run", () => {
   test("the target and the JS root reach the backend", async () => {
     const source = "export declare class Widget { size: number }\n";
     const files = { "/p/lib.d.ts": source };
-    const packageJs = (await run(files, ["/p/lib.d.ts"])).files[0].content;
+    const packageJs = (await run(files, ["/p/lib.d.ts"], { target: "package:js" })).files[0].content;
     const jsInterop = (await run(files, ["/p/lib.d.ts"], { target: "js_interop" })).files[0].content;
     expect(packageJs).toContain("package:js/js.dart");
     expect(jsInterop).toContain("dart:js_interop");
-    const rooted = (await run(files, ["/p/lib.d.ts"], { jsRoot: "THREE" })).files[0].content;
+    const rooted = (await run(files, ["/p/lib.d.ts"], { target: "package:js", jsRoot: "THREE" })).files[0].content;
     expect(rooted).toContain('@JS("THREE.Widget")');
   });
 

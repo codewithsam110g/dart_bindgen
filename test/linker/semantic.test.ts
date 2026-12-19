@@ -620,7 +620,7 @@ describe("Stage 4 transitional emission", () => {
         "type Dual = string | number;",
         "declare const Dual: string;",
       ].join("\n"),
-    });
+    }, "package:js");
     const content = [...report.files.values()][0].content;
 
     expect(content).toContain("abstract class JS$abstract {");
@@ -655,7 +655,7 @@ describe("Stage 4 transitional emission", () => {
         "  create(value: string): Config;",
         "};",
       ].join("\n"),
-    });
+    }, "package:js");
     const content = [...report.files.values()][0].content;
 
     // No construct signature: an uninstantiable class (E-35).
@@ -674,7 +674,7 @@ describe("Stage 4 transitional emission", () => {
         "  plain(): void;",
         "}",
       ].join("\n"),
-    });
+    }, "package:js");
     const content = [...report.files.values()][0].content;
     const classEnd = content.indexOf("}\nextension WidgetExtension");
 
@@ -695,7 +695,7 @@ describe("Stage 4 transitional emission", () => {
         "}",
         "declare function Factory_make_1(): void;",
       ].join("\n"),
-    });
+    }, "package:js");
     const content = [...report.files.values()][0].content;
 
     expect(content).toContain(
@@ -746,7 +746,7 @@ describe("4.14 legal scope-derived names", () => {
         "interface Item { a: string; }",
         'declare module "3d-kit" { interface Item { b: number; } }',
       ].join("\n"),
-      { fileName: "/kit.d.ts" },
+      { fileName: "/kit.d.ts", target: "package:js" },
     );
     expect(content).not.toMatch(/class 3d/);
     expect(content).toMatch(/class JS\$3d_kit_Item/);

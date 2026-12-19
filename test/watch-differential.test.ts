@@ -309,7 +309,7 @@ describe("watch mode equals a cold compilation after every edit", () => {
     }
   }
 
-  test("the scripted edit sequence", () => runScriptedEdits(), timeout(120_000));
+  test("the scripted edit sequence", () => runScriptedEdits("package:js"), timeout(120_000));
 
   test("the scripted edit sequence, dart:js_interop output", () => runScriptedEdits("js_interop"), timeout(120_000));
 
@@ -388,11 +388,11 @@ describe("watch mode equals a cold compilation after every edit", () => {
   }, timeout(120_000));
 
   test("export-list edits, with a root", async () => {
-    await runExportEdits("Root");
+    await runExportEdits("Root", "package:js");
   }, timeout(120_000));
 
   test("export-list edits, without a root", async () => {
-    await runExportEdits(undefined);
+    await runExportEdits(undefined, "package:js");
   }, timeout(120_000));
 
   test("export-list edits, dart:js_interop output, with a root", async () => {
@@ -778,7 +778,7 @@ describe("watch mode equals a cold compilation after every edit", () => {
     remove?: string[];
     check?: (dart: string) => void;
   }
-  async function runStateSteps(label: string, initial: Record<string, string>, inputs: string[], steps: StateStep[], tsconfig: boolean) {
+  async function runStateSteps(label: string, initial: Record<string, string>, inputs: string[], steps: StateStep[], tsconfig: boolean, target?: OutputTarget) {
     const root = mkdtempSync(join(tmpdir(), "dartify-differential-state-"));
     roots.push(root);
     for (const [name, content] of Object.entries(initial)) writeFileSync(join(root, name), content);
@@ -789,7 +789,7 @@ describe("watch mode equals a cold compilation after every edit", () => {
       tsConfigFilePath = join(root, "tsconfig.json");
       writeFileSync(tsConfigFilePath, JSON.stringify({ compilerOptions: { module: "esnext", moduleResolution: "bundler" } }));
     }
-    const options = { files, outDir, ...(tsConfigFilePath ? { tsConfigFilePath } : {}) };
+    const options = { files, outDir, ...(tsConfigFilePath ? { tsConfigFilePath } : {}), ...(target ? { target } : {}) };
     const session = new WatchSession(options);
     const equivalent = async (build: WatchBuild, step: string) => {
       const fresh = await new Transpiler(options).render();
@@ -894,7 +894,9 @@ describe("watch mode equals a cold compilation after every edit", () => {
   )(
     "watch state: %s (tsconfig: %s)",
     async (label, tsconfig, initial, inputs, steps) => {
-      await runStateSteps(label, initial, inputs, steps, tsconfig);
+      // The steps' checks spell package:js output (`typedef Gfoo = dynamic;`,
+      // the support library's Promise), so the scenarios name it explicitly.
+      await runStateSteps(label, initial, inputs, steps, tsconfig, "package:js");
     },
     timeout(60_000),
   );

@@ -74,7 +74,7 @@ describe("Tier A: constructs with a real Dart representation", () => {
     test("does not invent an owner when there is no enclosing type", async () => {
       const { content } = await Transpiler.transpileFromString(
         "type Loose = { m(): this };",
-        { fileName: "loose.d.ts" },
+        { fileName: "loose.d.ts", target: "package:js" },
       );
 
       // `this` inside a bare type literal has no class or interface ancestor.

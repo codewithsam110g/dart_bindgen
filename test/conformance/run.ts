@@ -39,6 +39,9 @@ export async function runCase(
   const source = `${entry.prelude ? `${entry.prelude}\n` : ""}${conformanceCase.typescript}`;
   const result = await Transpiler.transpileFromString(source, {
     fileName: `/case_${conformanceCase.id.replace(/[^0-9a-z]+/gi, "_")}.d.ts`,
+    // The ledger records the js_facade_gen shape: package:js output, whatever
+    // the default target is (D-27).
+    target: "package:js",
   });
   const expected = normalizeDart(conformanceCase.dart ?? "");
   const actual = normalizeDart(result.content);
