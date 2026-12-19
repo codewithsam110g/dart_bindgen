@@ -6,8 +6,20 @@ import {
   invalidJsSegments,
   jsPathsOf,
   TestProgram,
-  withTestProgram,
+  withTestProgram as withTestProgramDefault,
+  type TestProgramOptions,
 } from "../linker/test-program";
+
+/**
+ * Every test here asserts the package:js shape — the shape the default produced
+ * before D-43 moved it — so the target is named once here rather than left to
+ * the default at every call.
+ */
+const withTestProgram = <T>(
+  sources: Record<string, string>,
+  options: TestProgramOptions,
+  run: (program: TestProgram) => Promise<T> | T,
+): Promise<T> => withTestProgramDefault(sources, { ...options, target: "package:js" }, run);
 
 /** The `@JS` paths a library binds, by the Dart name that carries each. */
 function bindings(dart: string): Record<string, string> {
@@ -261,6 +273,7 @@ describe("dispatch follows the module's exports (HD-17)", () => {
     const h3 = await new Transpiler({
       files: [resolve("def_files/h3/h3.d.ts")],
       outDir: join(resolve("def_files/h3"), "out"),
+      target: "package:js",
     }).render();
     const [h3File] = [...h3.files.values()];
     const h3Paths = jsPathsOf(h3File.content);
@@ -273,6 +286,7 @@ describe("dispatch follows the module's exports (HD-17)", () => {
     const s5 = await new Transpiler({
       files: readdirSync(s5Dir).filter((name) => name.endsWith(".d.ts")).sort().map((name) => join(s5Dir, name)),
       outDir: join(s5Dir, "out"),
+      target: "package:js",
     }).render();
     const codes = [...s5.files.values()].flatMap((file) => file.diagnostics.map((diagnostic) => diagnostic.code));
     for (const code of ["EXPORT_ROUTE_MISSING", "EXPORT_PATH_CONFLICT", "PUBLIC_NAME_UNAVAILABLE", "NAMESPACE_REEXPORT_NOT_FORWARDED"]) {
@@ -297,6 +311,7 @@ describe("dispatch follows the module's exports (HD-17)", () => {
       const report = await new Transpiler({
         files: files.map((name) => join(fixtures, set, `${name}.d.ts`)),
         outDir: join(fixtures, "out"),
+        target: "package:js",
         ...(jsRoot ? { jsRoot } : {}),
       }).render();
       expect(report.files.size).toBeGreaterThan(0);
@@ -570,6 +585,7 @@ describe("every corpus the export fixtures define renders without losing a decla
       const report = await new Transpiler({
         files: names.map((name) => join(dir, "barrels", name)),
         outDir: join(dir, "out"),
+        target: "package:js",
         ...(jsRoot ? { jsRoot } : {}),
       }).render();
       expect(report.analysis.generation).toEqual([]);

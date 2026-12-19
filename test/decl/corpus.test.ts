@@ -152,6 +152,9 @@ describe.skipIf(!ENABLED)("S3 declaration fidelity corpus census", () => {
     const report = await new Transpiler({
       files: [resolve("def_files/three/src/Three.Core.d.ts")],
       jsRoot: "THREE",
+      // The counts below were measured on the package:js output; name the
+      // target so the default cannot move them (D-27).
+      target: "package:js",
     }).render();
     const missing = [...report.files.values()].flatMap((file) =>
       file.diagnostics.filter((diagnostic) => diagnostic.code === "EXPORT_ROUTE_MISSING"),

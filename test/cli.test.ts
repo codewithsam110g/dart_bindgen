@@ -94,7 +94,9 @@ describe("syntax errors fail the run and write nothing", () => {
 
   test("type-check errors are not failures: the run succeeds and emits", async () => {
     const root = await project({ "semantic.d.ts": "export declare const a: Missing;\n" });
-    const result = run(root, "-d", "semantic.d.ts", "-o", "out");
+    // The named degradation is the package:js shape; the target is named so the
+    // expectation does not depend on the default (D-43).
+    const result = run(root, "-d", "semantic.d.ts", "--target", "package:js", "-o", "out");
     expect(result.status).toBe(0);
     expect(await readFile(join(root, "out", "semantic.dart"), "utf8")).toContain("typedef Missing = dynamic;");
   });
@@ -339,21 +341,30 @@ describe("js_facade_gen invocation shapes", () => {
 });
 
 describe("--target selects the output format (D-06)", () => {
-  test("the default is package:js; --target js_interop writes dart:js_interop bindings", async () => {
+  test("no --target writes dart:js_interop output for h3.d.ts (the default, D-43)", async () => {
+    const root = await project({});
+    const result = run(root, "-o", "out", resolve("def_files/h3/h3.d.ts"));
+    expect(result.status, result.stderr).toBe(0);
+    const dart = await readFile(join(root, "out", "h3.dart"), "utf8");
+    expect(dart).toContain("extension type");
+    expect(dart).toContain("import 'dart:js_interop';");
+  });
+
+  test("the default is js_interop; --target package:js writes package:js bindings", async () => {
     const root = await project({ "a.d.ts": "export declare function greet(name: string): Promise<string>;\n" });
     expect(run(root, "-o", "plain", "a.d.ts").status).toBe(0);
     const plain = await readFile(join(root, "plain", "a.dart"), "utf8");
-    expect(plain).toContain("import 'package:js/js.dart';");
+    expect(plain).toContain("import 'dart:js_interop';");
+    expect(plain).toContain('@JS("greet")\nexternal JSPromise<JSString> greet(String name);');
 
-    expect(run(root, "-o", "named", "--target", "package:js", "a.d.ts").status).toBe(0);
+    expect(run(root, "-o", "named", "--target", "js_interop", "a.d.ts").status).toBe(0);
     expect(await readFile(join(root, "named", "a.dart"), "utf8")).toBe(plain);
 
-    const result = run(root, "-o", "interop", "--target", "js_interop", "a.d.ts");
+    const result = run(root, "-o", "legacy", "--target", "package:js", "a.d.ts");
     expect(result.status).toBe(0);
-    const dart = await readFile(join(root, "interop", "a.dart"), "utf8");
-    expect(dart).toContain("import 'dart:js_interop';");
-    expect(dart).toContain('@JS("greet")\nexternal JSPromise<JSString> greet(String name);');
-    expect(dart).not.toContain("package:js");
+    const dart = await readFile(join(root, "legacy", "a.dart"), "utf8");
+    expect(dart).toContain("import 'package:js/js.dart';");
+    expect(dart).not.toContain("dart:js_interop");
   });
 
   test("stdout mode prints the js_interop library", async () => {

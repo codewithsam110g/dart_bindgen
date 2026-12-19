@@ -133,8 +133,10 @@ describe("importing the packed package", () => {
       const source = "export declare class Counter { count: number; next(): number }\\nexport declare function make(): Counter;\\n";
       writeFileSync("lib.d.ts", source);
       const input = toCorePath(resolve("lib.d.ts"));
-      const disk = await generate({ fileSystem: createNodeFileSystem(), inputs: [input] });
-      const memory = await generate({ fileSystem: createMemoryFileSystem({ [input]: source }), inputs: [input] });
+      // The content check below is the package:js shape; the target is named so
+      // the equality it rides on does not depend on the default (D-43).
+      const disk = await generate({ fileSystem: createNodeFileSystem(), inputs: [input], target: "package:js" });
+      const memory = await generate({ fileSystem: createMemoryFileSystem({ [input]: source }), inputs: [input], target: "package:js" });
       process.stdout.write(JSON.stringify({ same: JSON.stringify(disk) === JSON.stringify(memory), ok: disk.ok, files: disk.files.map((file) => file.path), has: disk.files[0].content.includes("class Counter") }));
       `,
     );

@@ -213,7 +213,7 @@ export interface GenerateOptions {
    * library is not.
    */
   inputs: readonly string[];
-  /** Output format. Default `package:js`. */
+  /** Output format. Default `js_interop` (D-43); `package:js` for js_facade_gen projects. */
   target?: OutputTarget;
   /** A global that module libraries are reached through (the CLI's `--js-root`). */
   jsRoot?: string;

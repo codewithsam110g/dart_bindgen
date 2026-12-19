@@ -97,8 +97,8 @@ const argv = yargs(hideBin(process.argv))
   .option("target", {
     type: "string",
     choices: ["package:js", "js_interop"],
-    describe: "Output format: package:js (the default, js_facade_gen-compatible) or js_interop (dart:js_interop with package:web)",
-    default: "package:js",
+    // No yargs default: DEFAULT_TARGET is the one default, CLI and API alike.
+    describe: "Output format: js_interop (the default, dart:js_interop with package:web) or package:js (js_facade_gen-compatible)",
     group: MAIN_OPTIONS,
   })
   .option("tsconfig", {

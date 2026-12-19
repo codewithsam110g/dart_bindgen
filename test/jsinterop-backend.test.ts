@@ -21,28 +21,29 @@ async function jsInterop(source: string, diagnostics: readonly string[] = []): P
 }
 
 describe("output targets", () => {
-  test("package:js is the default, and the only other target is js_interop", () => {
+  test("js_interop is the default, and the only other target is package:js", () => {
     expect(OUTPUT_TARGETS).toEqual(["package:js", "js_interop"]);
-    expect(DEFAULT_TARGET).toBe("package:js");
+    expect(DEFAULT_TARGET).toBe("js_interop");
     expect(isOutputTarget("js_interop")).toBe(true);
     expect(isOutputTarget("package:js")).toBe(true);
     expect(isOutputTarget("dart:js_interop")).toBe(false);
-    expect(createBackend().id).toBe(createBackend({ target: "package:js" }).id);
-    expect(createBackend({ target: "js_interop" }).id).toBe("js_interop");
+    expect(createBackend().id).toBe(createBackend({ target: "js_interop" }).id);
+    expect(createBackend({ target: "package:js" }).id).toBe("package:js");
   });
 
-  test("omitting the target is byte-identical to naming package:js", async () => {
+  test("omitting the target is byte-identical to naming js_interop", async () => {
     const source = "export declare class A { constructor(x: number); m(d: Date): Promise<string[]>; }\nexport type U = string | number;\n";
     const implicit = await Transpiler.transpileFromString(source, { fileName: "/a.d.ts" });
-    const explicit = await Transpiler.transpileFromString(source, { fileName: "/a.d.ts", target: "package:js" });
+    const explicit = await Transpiler.transpileFromString(source, { fileName: "/a.d.ts", target: "js_interop" });
     expect(explicit.content).toBe(implicit.content);
-    expect(implicit.content).toContain("import 'package:js/js.dart';");
-    expect(implicit.content).not.toContain("dart:js_interop");
+    expect(implicit.content).toContain("import 'dart:js_interop';");
+    expect(implicit.content).not.toContain("package:js");
   });
 
   test("--target is validated and carried through", () => {
     const base = { enableLogs: false, verbose: false, dryRun: false, watch: false, inputs: ["a.d.ts"], output: "out" };
-    expect(resolveCliOptions(base).target).toBe("package:js");
+    expect(resolveCliOptions(base).target).toBe("js_interop");
+    expect(resolveCliOptions({ ...base, target: "package:js" }).target).toBe("package:js");
     expect(resolveCliOptions({ ...base, target: "js_interop" }).target).toBe("js_interop");
     expect(() => resolveCliOptions({ ...base, target: "dart:js_interop" })).toThrowError(CliUsageError);
     expect(() => resolveCliOptions({ ...base, target: "dart:js_interop" })).toThrowError(
@@ -330,7 +331,7 @@ describe("shapes from real packages (D-34)", () => {
       "HERITAGE_OVERLAP",
     ]);
     // The package:js output of the same files is v1's, prefixes included.
-    const v1 = await new Transpiler({ files: REALWORLD }).render();
+    const v1 = await new Transpiler({ files: REALWORLD, target: "package:js" }).render();
     const v1Main = [...v1.files.values()].find((file) => file.outputPath.endsWith("/main.dart"))!;
     expect(v1Main.content).toContain("import 'node.dart' as node;");
     expect(v1Main.content).toContain("import 'static.dart' as static;");

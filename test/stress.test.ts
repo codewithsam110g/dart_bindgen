@@ -42,6 +42,9 @@ describe.skipIf(!ENABLED)("stress: full def_files corpus", () => {
         const result = await Transpiler.transpileFromString(source, {
           fileName: basename(relPath),
           debug: false,
+          // The tier's recorded shape and note counts are the package:js ones:
+          // the target is named rather than inherited from the default.
+          target: "package:js",
         });
 
         // An empty render for a non-trivial input means every declaration was

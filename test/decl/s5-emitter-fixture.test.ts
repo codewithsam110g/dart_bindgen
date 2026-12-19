@@ -25,6 +25,9 @@ describe("pre-S5 emitter acceptance fixture", () => {
     report = await new Transpiler({
       files: fixtureFiles,
       outDir: "/virtual/s5-output",
+      // The golden snapshot is the package:js shape: named explicitly so the
+      // default target cannot change it (D-27).
+      target: "package:js",
     }).render();
   });
 

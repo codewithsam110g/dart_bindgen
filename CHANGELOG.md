@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Breaking
+
+- The default output is `dart:js_interop` (D-43). `dart_bindgen` without
+  `--target`, and `generate()` without `target`, now write `dart:js_interop`
+  and `package:web` bindings, which compile with dart2js and dart2wasm. Projects
+  that rely on js_facade_gen-style `package:js` output pass `--target package:js`
+  (or `target: "package:js"`): it gives what 1.x produced by default, byte for
+  byte once the generated names (D-42) are mapped.
+
 ### Added
 
 - A typed library API with two entry points (D-40). `dart_bindgen` runs in Node

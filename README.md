@@ -1,8 +1,8 @@
 # Dart Bindgen
 
 A TypeScript declaration (`.d.ts`) to Dart JS-interop binding generator. It emits
-both `dart:js_interop` bindings (`--target js_interop`, with `package:web` and
-`dart2wasm` support) and `package:js` bindings (the default, a drop-in
+both `dart:js_interop` bindings (the default, with `package:web` and
+`dart2wasm` support) and `package:js` bindings (a drop-in
 replacement for the archived `js_facade_gen`), from the same TypeScript compiler
 pipeline and IR.
 
@@ -13,11 +13,11 @@ pipeline and IR.
 ```bash
 npm install -g dart_bindgen
 
-# Modern dart:js_interop + package:web output (dart2js and dart2wasm)
-dart_bindgen -d "types/**/*.d.ts" -o ./generated --target js_interop
-
-# Default package:js output (drop-in replacement for js_facade_gen)
+# Default dart:js_interop + package:web output (dart2js and dart2wasm)
 dart_bindgen -d "types/**/*.d.ts" -o ./generated
+
+# package:js output (drop-in replacement for js_facade_gen)
+dart_bindgen -d "types/**/*.d.ts" -o ./generated --target package:js
 ```
 
 ---
@@ -27,16 +27,17 @@ dart_bindgen -d "types/**/*.d.ts" -o ./generated
 Both targets share symbol generation, semantic linking, declaration merging, and
 name allocation, and sit behind a single backend seam.
 
-- **`--target js_interop`** writes `dart:js_interop` extension types over
+- **`--target js_interop`** (the default when `--target` is omitted) writes
+  `dart:js_interop` extension types over
   `JSObject`, object-literal factories, `package:web` DOM types (`web: ^1.1.0`),
   `JSArray`, `JSPromise`, `JSFunction`, `JSSymbol`, and `dart:js_interop_unsafe`
   for non-identifier keys. Generated bindings compile under both `dart2js` and
   `dart2wasm` ([full comparison below](#dartjs_interop-output---target-js_interop)).
-- **`--target package:js`** (the default when `--target` is omitted) emits
-  `package:js` and `dart:html` bindings for existing codebases migrating off the
-  archived `js_facade_gen`. Those projects often depend on `package:js` outside
-  the generated files, so keeping `package:js` as the default lets them swap the
-  generator without rewriting the rest of the package first.
+- **`--target package:js`** emits `package:js` and `dart:html` bindings for
+  existing codebases migrating off the archived `js_facade_gen`. Those projects
+  often depend on `package:js` outside the generated files, so the target stays
+  supported: they can swap the generator without rewriting the rest of the
+  package first.
 
 ## Measured results
 
@@ -159,8 +160,8 @@ Options:
       --dry-run                   Show what would be processed without writing files
   -w, --watch                     Rebuild incrementally whenever an input changes
       --js-root <name>            Global that module libraries are reached through (e.g. THREE)
-      --target <format>           package:js (the default, js_facade_gen-compatible) or js_interop
-                                  (dart:js_interop with package:web)
+      --target <format>           js_interop (the default, dart:js_interop with package:web) or
+                                  package:js (js_facade_gen-compatible)
   -h, --help                      Show help
       --version                   Show version number
 ```
@@ -181,8 +182,8 @@ dart_bindgen -d "types/**/*.d.ts" -o ./generated --watch
 # A module library loaded as a <script> global (three.js exposes THREE)
 dart_bindgen -d "node_modules/@types/three/index.d.ts" -o ./generated --js-root THREE
 
-# dart:js_interop bindings (extension types, package:web) instead of package:js
-dart_bindgen -d "types/**/*.d.ts" -o ./generated --target js_interop
+# package:js bindings (the js_facade_gen shape) instead of the default dart:js_interop
+dart_bindgen -d "types/**/*.d.ts" -o ./generated --target package:js
 ```
 
 Libraries that declare `export as namespace X` (Leaflet's `L`) get that root
@@ -409,7 +410,7 @@ extension type Options._(JSObject _$Options) implements JSObject {
 external JSPromise<JSArray<JSDate>> when(JSDate d);
 ```
 
-| TypeScript | `package:js` (default) | `js_interop` |
+| TypeScript | `package:js` | `js_interop` (default) |
 |---|---|---|
 | class, interface | `@JS() class`, `@anonymous` factory | `extension type … implements JSObject`, object-literal factory |
 | DOM types (`HTMLElement`) | `dart:html` | `package:web` |
@@ -483,6 +484,10 @@ understand.
   about 0.5–0.7 s, against 2.2–2.3 s for a cold build (`pnpm bench`, HD-09).
 
 ### Coming from js_facade_gen
+
+`2.0.0`'s default output is `dart:js_interop`. To get the `package:js` bindings
+this section is about, pass `--target package:js` (or `target: "package:js"`
+with `generate()`).
 
 The common invocation shapes work unchanged:
 
@@ -580,7 +585,7 @@ const fileSystem = createMemoryFileSystem({
 const result = await generate({
   fileSystem,
   inputs: ["/types/lib.d.ts"],
-  target: "js_interop", // or "package:js" (the default)
+  target: "js_interop", // the default; "package:js" for js_facade_gen projects
 });
 
 for (const file of result.files) {

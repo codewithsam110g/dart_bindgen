@@ -2,8 +2,8 @@
  * Phase 3: Emission.
  *
  * Groups the linked program's symbols by source file, derives output paths,
- * and hands each library to a `Backend`. The default backend is `package:js`
- * (v1); the phase itself is target-agnostic.
+ * and hands each library to a `Backend`. The default backend is `js_interop`
+ * (D-43); the phase itself is target-agnostic.
  */
 
 import { extname, join, relative } from "@/paths";

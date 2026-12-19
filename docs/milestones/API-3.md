@@ -1,6 +1,6 @@
 # API-3 brief: `dart:js_interop` becomes the default output (D-43)
 
-**Status:** Approved
+**Status:** Done (2026-12-20, merged into `dev`)
 **Implementer:** a fresh agent on Qwen4 35B-A3B (local, through OpenCode).
 **Branch:** a worktree the planner creates from `dev` after this brief's commit.
 **Decisions:** **D-43**, D-44, D-05 (superseded by D-43), D-27, D-36, D-40, D-42. Read each entry in
@@ -47,5 +47,16 @@ None.
 4. `grep` finds no remaining "the default" next to `package:js` in `README.md`, `src/` doc comments or the CLI help.
 
 ## Planner rulings
+
+**2026-12-20, review of the report (status `done`, Qwen4).** Accepted. Planner checks in the worktree: the `src/` diff is
+the default constant, the CLI help text and three doc comments; no snapshot, golden data file, ledger, baseline,
+`def_files/`, `CHANGELOG.md` or `package.json` changed (the one "golden" match was `h3-golden.test.ts` gaining an
+explicit `target: "package:js"`); data scan clean. The implementer's gate (suite 1,047 / 123, Dart 36/36, e2e 6/6,
+incremental 23/23, parity 73/73, browser 1/1) is taken from the report and re-run on the merged result.
+Deviations 1 to 6 accepted: removing the CLI's second default (one source of truth), per-file lines for uniformly
+treated files, file-local wrappers that name `package:js`, the wider enumeration of entry points (P6), stress pinned
+to `package:js`, the extra doc sites. Proposal 1 (stress under the new default) is taken as a follow-up: the
+1,729-file corpus currently has no corpus-wide survival check in `js_interop` output. Proposal 2 (gate counts) is
+done at the milestone close. Proposal 3 (a "what changed in 2.0.0" README note) goes into the release work.
 
 ## History

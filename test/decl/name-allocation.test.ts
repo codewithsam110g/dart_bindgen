@@ -13,7 +13,7 @@ import { TypeKind } from "../../src/ir/type";
  */
 
 const dart = async (source: string, diagnostics: readonly string[] = []) => {
-  const result = await Transpiler.transpileFromString(source, { fileName: "/lib.d.ts" });
+  const result = await Transpiler.transpileFromString(source, { fileName: "/lib.d.ts", target: "package:js" });
   // Backend diagnostics are errors too (`I-02`): a case that expects some names their codes.
   expect(result.errors.map((error) => error.code)).toEqual(diagnostics);
   return result.content;

@@ -4,7 +4,18 @@ import { join } from "path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { reportRun } from "../../src/reporting/run";
 import { Transpiler } from "../../src/transpiler";
-import { withTestProgram } from "../linker/test-program";
+import { withTestProgram as withTestProgramDefault, type TestProgram, type TestProgramOptions } from "../linker/test-program";
+
+/**
+ * Every test here asserts the package:js shape — the shape the default produced
+ * before D-43 moved it — so the target is named once here rather than left to
+ * the default at every call.
+ */
+const withTestProgram = <T>(
+  sources: Record<string, string>,
+  options: TestProgramOptions,
+  run: (program: TestProgram) => Promise<T> | T,
+): Promise<T> => withTestProgramDefault(sources, { ...options, target: "package:js" }, run);
 
 /**
  * Construction TypeScript forbids stays forbidden in Dart (HD-11, `CA-16`,
@@ -16,7 +27,7 @@ import { withTestProgram } from "../linker/test-program";
  */
 
 const dart = async (source: string, diagnostics: readonly string[] = []) => {
-  const result = await Transpiler.transpileFromString(source, { fileName: "/lib.d.ts" });
+  const result = await Transpiler.transpileFromString(source, { fileName: "/lib.d.ts", target: "package:js" });
   // Backend diagnostics are errors too (`I-02`): a case that expects some names their codes.
   expect(result.errors.map((error) => error.code)).toEqual(diagnostics);
   return result.content;
@@ -325,7 +336,7 @@ describe("the diagnostic is counted by default and itemized with -lv", () => {
       file,
       "export interface Constructable { new (n: number): object }\nexport interface Other { new (): object }\n",
     );
-    const rendered = await new Transpiler({ files: [file], outDir: join(root, "out") }).render();
+    const rendered = await new Transpiler({ files: [file], outDir: join(root, "out"), target: "package:js" }).render();
     const lines: string[] = [];
     for (const stream of ["log", "warn", "error"] as const) {
       vi.spyOn(console, stream).mockImplementation((...args: unknown[]) => {

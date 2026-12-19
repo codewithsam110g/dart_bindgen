@@ -1,6 +1,17 @@
 import { describe, expect, test } from "vitest";
 import { isExpressiblePath } from "../../src/engine/emitter/packagejs/declarations";
-import { invalidJsSegments, jsAnnotations, withTestProgram } from "../linker/test-program";
+import { invalidJsSegments, jsAnnotations, withTestProgram as withTestProgramDefault, type TestProgram, type TestProgramOptions } from "../linker/test-program";
+
+/**
+ * Every test here asserts the package:js shape — the shape the default produced
+ * before D-43 moved it — so the target is named once here rather than left to
+ * the default at every call.
+ */
+const withTestProgram = <T>(
+  sources: Record<string, string>,
+  options: TestProgramOptions,
+  run: (program: TestProgram) => Promise<T> | T,
+): Promise<T> => withTestProgramDefault(sources, { ...options, target: "package:js" }, run);
 
 /**
  * Export routes package:js cannot express (HD-27, `PLN-009`). Under `--js-root` a declaration exported as

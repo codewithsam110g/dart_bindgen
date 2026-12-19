@@ -10,7 +10,7 @@ import { renderTestProject } from "../linker/test-project";
  * finding's trigger, asserted on the output text (or the backend diagnostic) it fixed.
  */
 const dart = async (source: string) => {
-  const result = await Transpiler.transpileFromString(source, { fileName: "/lib.d.ts" });
+  const result = await Transpiler.transpileFromString(source, { fileName: "/lib.d.ts", target: "package:js" });
   expect(result.errors).toEqual([]);
   return result.content;
 };
@@ -38,9 +38,13 @@ describe("registered fixes without a test until HG-8 (CA-23)", () => {
   });
 
   test("E-44: a module class bound to a bare global dart2js implements natively is reported", async () => {
-    const report = await renderTestProject({
-      "audio.d.ts": "export declare class AudioContext { x: number }\nexport declare class Mixer { y: number }\n",
-    });
+    const report = await renderTestProject(
+      {
+        "audio.d.ts": "export declare class AudioContext { x: number }\nexport declare class Mixer { y: number }\n",
+      },
+      // NATIVE_NAME_CONFLICT is a package:js/dart2js fact (E-44).
+      "package:js",
+    );
     const diagnostics = [...report.files.values()].flatMap((file) => file.diagnostics);
     const conflicts = diagnostics.filter((diagnostic) => diagnostic.code === "NATIVE_NAME_CONFLICT");
     expect(conflicts).toHaveLength(1);
@@ -53,7 +57,7 @@ describe("registered fixes without a test until HG-8 (CA-23)", () => {
     try {
       const file = join(root, "audio.d.ts");
       writeFileSync(file, "export declare class AudioContext { x: number }\n");
-      const report = await new Transpiler({ files: [file], outDir: join(root, "out"), jsRoot: "Lib" }).render();
+      const report = await new Transpiler({ files: [file], outDir: join(root, "out"), jsRoot: "Lib", target: "package:js" }).render();
       const [library] = [...report.files.values()];
       expect(library.content).toContain('@JS("Lib.AudioContext")');
       expect(library.diagnostics.filter((diagnostic) => diagnostic.code === "NATIVE_NAME_CONFLICT")).toEqual([]);
@@ -78,7 +82,7 @@ describe("registered fixes without a test until HG-8 (CA-23)", () => {
         file,
         'declare function Window(): HTMLElement;\nexport { Window as "a.b" };\nexport declare function useWin(w: globalThis.Window): void;\n',
       );
-      const report = await new Transpiler({ files: [file], outDir: join(root, "out"), jsRoot: "Root" }).render();
+      const report = await new Transpiler({ files: [file], outDir: join(root, "out"), jsRoot: "Root", target: "package:js" }).render();
       const [library] = [...report.files.values()];
       expect(library.content).toContain("import 'dart:html' as html;");
       expect(library.content).toContain("external void useWin(html.Window w);");

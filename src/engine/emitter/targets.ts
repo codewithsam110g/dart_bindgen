@@ -9,7 +9,7 @@ import { createPackageJsBackend } from "./packagejs/index";
  */
 export const OUTPUT_TARGETS = ["package:js", "js_interop"] as const;
 export type OutputTarget = (typeof OUTPUT_TARGETS)[number];
-export const DEFAULT_TARGET: OutputTarget = "package:js";
+export const DEFAULT_TARGET: OutputTarget = "js_interop";
 
 export function isOutputTarget(value: string): value is OutputTarget {
   return (OUTPUT_TARGETS as readonly string[]).includes(value);

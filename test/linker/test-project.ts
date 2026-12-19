@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { Transpiler, AnalysisReport, RenderReport } from "../../src/transpiler";
+import { OutputTarget } from "../../src/engine/emitter/targets";
 import { Symbol } from "../../src/symbol";
 
 export interface TestProject {
@@ -53,6 +54,7 @@ export async function withTestProject<T>(
 
 export async function renderTestProject(
   sources: Record<string, string>,
+  target?: OutputTarget,
 ): Promise<RenderReport> {
   const root = await mkdtemp(join(tmpdir(), "dartify-s2-render-"));
   try {
@@ -63,7 +65,7 @@ export async function renderTestProject(
       await writeFile(file, source, "utf8");
       files.push(file);
     }
-    return await new Transpiler({ files, outDir: join(root, "out") }).render();
+    return await new Transpiler({ files, outDir: join(root, "out"), ...(target ? { target } : {}) }).render();
   } finally {
     await rm(root, { recursive: true, force: true });
   }

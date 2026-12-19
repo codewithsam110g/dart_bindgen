@@ -2,7 +2,18 @@ import { describe, expect, test } from "vitest";
 import { Transpiler } from "../../src/transpiler";
 import { GENERATED_LIBRARY, sdkMapping } from "../../src/engine/emitter/packagejs/types";
 import { renderSupportLibrary } from "../../src/engine/emitter/packagejs/support";
-import { withTestProgram } from "../linker/test-program";
+import { withTestProgram as withTestProgramDefault, type TestProgram, type TestProgramOptions } from "../linker/test-program";
+
+/**
+ * Every test here asserts the package:js shape — the shape the default produced
+ * before D-43 moved it — so the target is named once here rather than left to
+ * the default at every call.
+ */
+const withTestProgram = <T>(
+  sources: Record<string, string>,
+  options: TestProgramOptions,
+  run: (program: TestProgram) => Promise<T> | T,
+): Promise<T> => withTestProgramDefault(sources, { ...options, target: "package:js" }, run);
 
 /**
  * The JavaScript `Date` is a generated `JSDate` (HD-24, `CA-01`): a Dart
@@ -14,7 +25,7 @@ import { withTestProgram } from "../linker/test-program";
  */
 
 const dart = async (source: string, fileName = "/lib.d.ts") => {
-  const result = await Transpiler.transpileFromString(source, { fileName });
+  const result = await Transpiler.transpileFromString(source, { fileName, target: "package:js" });
   expect(result.errors).toEqual([]);
   return result.content;
 };

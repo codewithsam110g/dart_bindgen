@@ -36,7 +36,7 @@ export interface TranspilerOptions {
   tsConfigFilePath?: string;
   /** See `PackageJsOptions.jsRoot`. */
   jsRoot?: string;
-  /** Output format: `package:js` (the default, v1's) or `js_interop` (D-06). */
+  /** Output format: `js_interop` (the default, D-43) or `package:js`. */
   target?: OutputTarget;
   /**
    * Directory output paths are made relative to. Default: the common

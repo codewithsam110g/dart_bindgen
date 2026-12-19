@@ -8,7 +8,7 @@ import { renderTestProject } from "../linker/test-project";
  * dartify-specific contracts the reference tool never had.
  */
 const dart = async (source: string, fileName = "/lib.d.ts", diagnostics: readonly string[] = []) => {
-  const result = await Transpiler.transpileFromString(source, { fileName });
+  const result = await Transpiler.transpileFromString(source, { fileName, target: "package:js" });
   // Backend diagnostics are errors too (`I-02`): a case that expects some names their codes.
   expect(result.errors.map((error) => error.code)).toEqual(diagnostics);
   return result.content;
@@ -192,10 +192,14 @@ describe("S5 multi-file libraries", () => {
   });
 
   test("libraries share one Promise type through the support library (E-40)", async () => {
-    const report = await renderTestProject({
-      "load.d.ts": "export declare function load(): Promise<string>;",
-      "save.d.ts": "export declare function save(pending: Promise<string>): void;",
-    });
+    const report = await renderTestProject(
+      {
+        "load.d.ts": "export declare function load(): Promise<string>;",
+        "save.d.ts": "export declare function save(pending: Promise<string>): void;",
+      },
+      // The support library's Promise is the package:js mechanism (E-40).
+      "package:js",
+    );
     const byName = (suffix: string) =>
       [...report.files.values()].find((file) => file.outputPath.endsWith(suffix))!;
     const support = byName("dart_bindgen_support.dart");

@@ -24,6 +24,8 @@ describe("a forced emit error reaches diagnostics (I-02)", () => {
         "/p/lib.d.ts": "export declare const boom: number;\nexport declare const fine: number;\n",
       }),
       inputs: ["/p/lib.d.ts"],
+      // The mock above throws from the package:js backend: this is that output.
+      target: "package:js",
     });
     expect(result.ok).toBe(true);
     const [file] = result.files;
