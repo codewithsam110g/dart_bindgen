@@ -1,11 +1,11 @@
 # PJS brief: `package:js` output that works (D-44)
 
-**Status:** Approved (Phase A running)
+**Status:** Approved (Phase B running)
 **Implementer:** a head-to-head. Two implementers build this brief independently from the same commit, in separate
 worktrees: (A) a fresh `implementer` (Sonnet 5.5, its agent default) and (B) a fresh agent on Qwen4 35B-A3B (local,
 through OpenCode). They do not coordinate. The planner reviews both against the same acceptance and merges one.
 **Branch:** one worktree per implementer, created by the planner from `dev` after this brief's commit.
-**Decisions:** **D-44**, D-43, D-31, D-35 (the `dart:js_interop` precedent), D-09, D-10, D-11, D-24, D-26, D-27, D-14,
+**Decisions:** **D-44**, **D-48** (the Phase A rulings), D-43, D-31, D-35 (the `dart:js_interop` precedent), D-09, D-10, D-11, D-24, D-26, D-27, D-14,
 D-05 (superseded by D-43). Read each entry in `docs/decisions-log.md` (`### D-NN`).
 **Read first:** `docs/process.md`, `docs/decisions.md` (the active index), this brief, the log entries above,
 `docs/v2-real-packages.md` (all of it, especially "The `package:js` output on these packages"), `docs/architecture.md`
@@ -90,5 +90,19 @@ None new.
 5. Every root cause has a fixture shown failing before its fix.
 
 ## Planner rulings
+
+**2026-12-20, Phase A compared (both implementers).** Both reproduced the baseline exactly (9/26, 1,617 errors, Dart
+3.13.5). B (Qwen4) classified all 1,617 errors into 19 causes with 21 reproductions and estimated 26/26 without a
+prototype; it finished more than 24 minutes earlier. A (Sonnet 5.5) named 13 causes, some with approximate counts, and
+backed its plan with a prototype (1,617 → 241 errors, 9 → 12 compiling, the 9 compiling packages byte-identical,
+parity 73/73); it estimated 24/26 (22 to 26), with pixi.js the doubt. Planner checks: B's reproduction of the
+`covariant`-in-extension cause reruns as claimed; B's "Leaflet prefixes untouched" was true for the real-package
+output (prefix `index`) but the gate's Leaflet input has a `geojson` prefix and `geojson` parameters, so A's measured
+parity failure under blanket strict prefixes stands; B's finding on initialized members (`I-04`) and A's on kind-blind
+overrides (`I-05`) are both confirmed and registered. The rulings, taking the better rule from each plan, are D-48:
+A's fixes for `covariant` in extensions, bounds and import prefixes; B's rule for structural-conformance edges (keep
+them, with A's optionality rule only as the fallback), Array heritage and members a supertype requires. Both
+implementers continue to Phase B under D-48 in their own worktrees. `I-04`'s root fix (asking the checker for an
+initialized member's type) changes `dart:js_interop` output and is out of scope; D-48 rule 9 handles its consequence.
 
 ## History
