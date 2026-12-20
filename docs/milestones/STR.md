@@ -1,6 +1,6 @@
 # STR brief: the stress tier covers `dart:js_interop` output
 
-**Status:** Approved
+**Status:** Done (2026-12-20, merged into `dev`)
 **Implementer:** a fresh agent on Qwen4 35B-A3B (local, through OpenCode).
 **Branch:** a worktree the planner creates from `dev` after this brief's commit.
 **Decisions:** D-14, D-26, D-27, D-34, D-35, D-43, D-50. Read each entry in `docs/decisions-log.md` (`### D-NN`).
@@ -39,5 +39,13 @@ None.
 2. The report gives, per target: files, empty outputs, notes by code, runtime; and every failure STR-2 found, if any.
 
 ## Planner rulings
+
+**2026-12-20, review of the report (status `done`, Qwen4).** Accepted. STR-2 found the corpus clean in `dart:js_interop`
+output (1,744 files: 0 throws, 0 non-TypeScript errors, 0 markers, 0 `EMIT_ERROR`; 728 empty outputs, 3,132 notes),
+so STR-1 and STR-3 went ahead. Planner check: the `test/stress.test.ts` diff moves the body into `runCorpus(target)`
+with the `package:js` assertions unchanged. Deviations accepted (`[target]` prefixes, no file count in the test header,
+runtimes from the measurement harness). The implementer's CA-21 note is right: the recorded corpus size (1,729) and the
+`package:js` note counts were stale before this brief; the planner fixed the other stale mentions at the merge
+(`CLAUDE.md`, `docs/architecture.md`, the data line in `docs/process.md`). The merged tree is gated in full.
 
 ## History

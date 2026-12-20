@@ -58,7 +58,7 @@ pnpm test                           # one-shot suite (test:run is the same)
 pnpm test:watch                     # watch mode
 pnpm test:ui                        # browser UI at localhost:51204/__vitest__/ (accepts CLI filters: `pnpm test:ui type`)
 pnpm test:update                    # accept snapshot changes (vitest run -u) — inspect Dart diffs first
-pnpm test:stress                    # opt-in full 1,729-file corpus, ~2 min (POSIX env syntax; see process.md for Windows)
+pnpm test:stress                    # opt-in full 1,744-file corpus in both targets, ~4 min (POSIX env syntax; see process.md for Windows)
 pnpm test:dart                      # dart analyze + dart2js + dart2wasm probes, both targets (needs Dart)
 pnpm test:dart:jsinterop            # dart:js_interop Dart gate alone (needs Dart)
 pnpm test:e2e                       # generated bindings run against real h3-js/three/leaflet, both targets (needs Dart)
