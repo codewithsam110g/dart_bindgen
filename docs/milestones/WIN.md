@@ -1,6 +1,6 @@
 # WIN brief: the gate on Windows before `2.0.0`
 
-**Status:** Approved
+**Status:** Done (2026-12-20)
 **Implementer:** a fresh agent on Qwen4 35B-A3B (local, through OpenCode), working on the `winbox` build machine over
 SSH.
 **Branch:** none. This is a verification run: it changes no file in the repository.
@@ -40,5 +40,13 @@ pnpm, user-level on `winbox`. Nothing else.
 3. Every failure is a proposed issue with a reproduction.
 
 ## Planner rulings
+
+**2026-12-20, review of the report (Qwen4).** Accepted. Generated output on Windows equals macOS byte for byte (4,867
+real-package files and 12 gate-corpus runs, no CR bytes, no separator differences); 26 of 26 compile in both targets;
+the D-51 symlink tests ran and passed (developer mode is on). Failures are registered: I-12 (the suite on Windows: CRLF
+checkout, `DARTIFY_*` env syntax, the `dart.bat` shim, `findChrome()`, native path keys in tests), I-13 (CLI path
+spelling), I-14 (analyzer output parsing), I-15 (an analyzer crash on Windows). All four go to brief WFX. The two
+environment repairs (pnpm and `dart.exe` on the session path, both under `C:\Users\beaut\dbg-win\`) are accepted;
+`winbox` keeps that folder for WFX.
 
 ## History
