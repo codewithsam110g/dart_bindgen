@@ -60,6 +60,14 @@ Entry points: the `types` file of each package, or `index.d.ts` for the
 `--js-root` is the global the package's script build defines where its typings
 are modules (listed in `tools/realPackages.ts`).
 
+phaser's `package:js` figures (3 libraries) were measured through a symlinked
+path (`/tmp` on macOS), which makes the generator read its typings twice
+(I-09); from a plain npm install, as in "Reproducing" below, it writes 2
+libraries. Its `js_interop` figures are from a plain install. Read through the
+symlink, phaser's `js_interop` output had 72 analyzer errors in `1.1.1`; I-08
+fixed that (D-50). A pnpm install puts packages behind symlinks and hits I-09
+until it is fixed.
+
 ## What the run changed in the `js_interop` output
 
 The first run compiled 14 of 26 packages in `js_interop` output. Each failure

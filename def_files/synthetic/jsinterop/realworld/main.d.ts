@@ -125,3 +125,62 @@ declare global {
   interface Howl extends LocalHowl {}
   var Howl: typeof LocalHowl;
 }
+
+// phaser: overloaded methods one key from two supertypes. The `_N` names of
+// one overload group are distinct Dart names, and each name two supertypes
+// provide must be restated by the type itself.
+export interface CallLeft {
+  ping(a: number): string;
+  ping(a: string): string;
+}
+export interface CallRight {
+  ping(a: number): string;
+  ping(a: string): string;
+}
+export interface Caller extends CallLeft, CallRight {}
+
+// phaser: the same where the type declares a member of the key itself; its
+// own name hides only that name, not the inherited `_N` siblings.
+export interface SizedLeft {
+  setSize(w: number): string;
+  setSize(w: number, h: number): string;
+}
+export interface SizedRight {
+  setSize(w: number): string;
+  setSize(w: number, h: number): string;
+}
+export declare class Widget implements SizedLeft, SizedRight {
+  constructor();
+  setSize(w: number, h?: number): string;
+}
+
+// phaser: the siblings reached through a supertype that declares the plain
+// key; they stay visible on it, so a type implementing both restates them.
+export interface Croppable {
+  setTexture(key: string): string;
+  setTexture(key: string, frame: number): string;
+}
+export declare class Cropped implements Croppable {
+  constructor();
+  setTexture(key: string, frame?: number): string;
+}
+export interface Textured {
+  setTexture(key: string): string;
+  setTexture(key: string, frame: number): string;
+}
+export declare class Carrier extends Cropped implements Textured {
+  constructor();
+}
+
+// phaser: a `call` method reached from two supertypes' call signatures; the
+// nearest supertype's first signature is bound, as its own are.
+export interface FnLeft {
+  (a: number): number;
+  m(): void;
+}
+export interface FnRight {
+  (a: number): number;
+  m(): void;
+}
+export interface FnHolder extends FnLeft, FnRight {}
+export declare const fnHolder: FnHolder;

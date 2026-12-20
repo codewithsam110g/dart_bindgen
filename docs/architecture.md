@@ -93,7 +93,7 @@ libraries whose fingerprints changed; the contract is differential (D-16).
 ## Invariants
 
 - Incremental output equals a cold build byte for byte (D-16) — `test/watch-differential.test.ts`, `pnpm test:incremental`.
-- `package:js` output of every corpus and package that compiled at `1.1.1` stays byte-identical to it (D-48 rule 11); the files that differ are listed, with their cause, in `test/api/parity-allowlist.json` (`pnpm test:parity`). The 26 real packages compile under dart2js with no analyzer error and no `EMIT_ERROR` (`pnpm real-packages`, D-44).
+- `package:js` output of every corpus and package that compiled at `1.1.1` stays byte-identical to it (D-48 rule 11); `dart:js_interop` output likewise. The files that differ are listed per target, with their cause, in `test/api/parity-allowlist.json` (`pnpm test:parity`). The 26 real packages compile under dart2js with no analyzer error and no `EMIT_ERROR` (`pnpm real-packages`, D-44).
 - Every unrepresentable type is a named, documented typedef; no use site emits bare `dynamic` (D-10) — `test/type/`,
   S5 fixture golden.
 - Generated output for h3, Leaflet, all 420 three.js libraries, the S5 fixture, synthetic/legacy fixtures and all 90

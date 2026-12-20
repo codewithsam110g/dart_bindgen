@@ -67,7 +67,7 @@ ID, when a brief cites an entry.
 
 | Area | Active decisions |
 |------|------------------|
-| v2 | D-06, D-34, D-35 |
+| v2 | D-06, D-34, D-35, D-50 |
 | pipeline | D-19 |
 | symbols | D-21 |
 | emitter | D-23, D-24, D-25, D-26, D-48, D-49 |

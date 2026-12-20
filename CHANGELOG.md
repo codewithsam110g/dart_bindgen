@@ -36,6 +36,12 @@ All notable changes to this project will be documented in this file.
   `HERITAGE_CYCLE`, `BOUND_WIDENED` and others, D-48, D-49), and a member whose
   Dart type differs from its TypeScript declaration says so in a doc comment.
   Output that compiled with `1.1.1` is unchanged.
+- In `dart:js_interop` output, an extension type that inherits one member name
+  from two supertypes restates it for every Dart name, not only the first of
+  an overloaded method's `m_1`, `m_2` names; call signatures are included
+  (I-08, D-50). phaser read through a symlinked path had 72 such errors and now
+  compiles with dart2js and dart2wasm; maplibre-gl loses five restated members
+  it did not need.
 - In `package:js` output, a method that overrides a function-typed property of
   the same name (`init(o?: string): void` against `init?: (o: string) => void`)
   no longer takes the property's type as its return type (I-05).

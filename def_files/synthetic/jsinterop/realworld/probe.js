@@ -88,3 +88,19 @@ globalThis.Howl = class {
     return this.src.length;
   }
 };
+globalThis.Widget = class {
+  setSize(w, h) {
+    return `${w}:${h === undefined ? 0 : h}`;
+  }
+};
+globalThis.Cropped = class {
+  setTexture(key, frame) {
+    return `${key}:${frame === undefined ? 0 : frame}`;
+  }
+};
+globalThis.Carrier = class extends globalThis.Cropped {};
+function fnHolderImpl(a) {
+  return a * 2;
+}
+fnHolderImpl.m = () => {};
+globalThis.fnHolder = fnHolderImpl;

@@ -77,10 +77,10 @@ export const FIXTURE_SETS: Record<string, string[]> = {
 };
 
 /**
- * Sets only the `package:js` gate runs: their input has a shape `dart:js_interop` output is rejected for, which no
- * change to the `package:js` output can fix (and the brief that wrote them may not change `dart:js_interop` output).
+ * Sets only the `package:js` gate runs: their input has a shape `dart:js_interop` output is rejected for. None
+ * since D-50 (I-08) made `pjs_calls` compile in `dart:js_interop` output too.
  */
-export const PACKAGE_JS_ONLY: ReadonlySet<string> = new Set(["pjs_calls"]);
+export const PACKAGE_JS_ONLY: ReadonlySet<string> = new Set();
 
 /** `--js-root` per set: three's typings are ES modules; its browser global is THREE. */
 export const JS_ROOTS: Record<string, string> = { three: "THREE", exports: "Root", ambient_rooted: "PKG" };

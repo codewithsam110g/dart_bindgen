@@ -17,7 +17,8 @@ one instead. `D-01`–`D-07` and `I-01`–`I-15` also exist as pre-D3 **finding*
 on `main` and published on npm. S0–S6, HG-1–HG-8, the perf/profile pass, and release audit `03-release-62f9beb` + fix
 round are complete. In progress: `2.0.0` (`API`: public API, generated-name rename and `js_interop` as the default
 output, briefs `API-1`–`API-3` done, D-40, D-42, D-43; `PJS`: `package:js` output that compiles, done, D-44, D-48,
-D-49; `I-08`: phaser's `js_interop` output, running); then `API-W` (`2.1.0` watch session API), `L1` and `L2`. Status: `docs/roadmap.md`; register:
+D-49; `I-08`: inherited-member restatement in `js_interop` output, done, D-50; next `I-09`: a symlinked input path
+is read twice); then `API-W` (`2.1.0` watch session API), `L1` and `L2`. Status: `docs/roadmap.md`; register:
 `docs/hardening/findings.md`. Do not re-derive findings from scratch; a new defect gets a new ID in the register, not
 only a mention in chat.
 

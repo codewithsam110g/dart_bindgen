@@ -314,12 +314,12 @@ const ANY: IRType = { kind: TypeKind.Any, name: "any", isNullable: false };
 // ---------------------------------------------------------------------------
 // Members
 
-type MemberKind = "property" | "method" | "getter" | "setter" | "index";
+type MemberKind = "property" | "method" | "getter" | "setter" | "index" | "call";
 
 /** A member as declared on some class or interface, in the environment of the type that reaches it. */
 interface Member {
   kind: MemberKind;
-  member: IRProperties | IRMethod | IRGetAccessor | IRSetAccessor | IRIndexSignatures[];
+  member: IRProperties | IRMethod | IRGetAccessor | IRSetAccessor | IRIndexSignatures[] | IRInterface;
   context: JsEmitContext;
   /** For a getter, the setter of the same name its declaration has. */
   setter?: IRSetAccessor;
@@ -823,33 +823,59 @@ function reachesWeb(fqn: string, context: JsEmitContext, seen = new Set<string>(
 /**
  * The instance members a project type exposes, by member key, each with an
  * identity: the declaration it comes from, or the type itself where it
- * redeclares a member two of its supertypes both have. Two keys whose
+ * redeclares a name two of its supertypes both provide. Two entries whose
  * identities differ are a Dart conflict in a type that implements both.
+ * Every overload of a key is kept: the `_N` names are distinct Dart names a
+ * consumer can inherit, so collapsing a key to its first member would hide
+ * the conflicts its other names still carry.
  */
 function visibleMembers(
   declaration: Declaration,
   context: JsEmitContext,
   stack: Set<Declaration> = new Set(),
-): Map<string, { identity: object; member: Member }> {
-  const result = new Map<string, { identity: object; member: Member }>();
+): Map<string, { identity: object; member: Member }[]> {
+  const result = new Map<string, { identity: object; member: Member }[]>();
   if (stack.has(declaration)) return result;
   stack.add(declaration);
-  for (const [key, member] of ownMembers(declaration, context)) result.set(key, { identity: identityOf(member), member });
+  for (const [key, members] of allOwnMembers(declaration, context))
+    result.set(key, members.map((member) => ({ identity: identityOf(member), member })));
   const inherited = new Map<string, { identity: object; member: Member }[]>();
   for (const parent of parentsOf(declaration)) {
     const project = projectParent(parent, context);
     if (!project) continue;
     const parentContext = withSubstitution({ ...context, scope: new Map(context.scope) }, project.ir.typeParams, project.type.genericArgs, context);
-    for (const [key, entry] of visibleMembers(project.ir, parentContext, stack)) {
+    for (const [key, entries] of visibleMembers(project.ir, parentContext, stack)) {
       const list = inherited.get(key) ?? [];
-      if (!list.some((existing) => existing.identity === entry.identity)) list.push(entry);
+      for (const entry of entries)
+        if (!list.some((existing) => existing.identity === entry.identity)) list.push(entry);
       inherited.set(key, list);
     }
   }
   for (const [key, entries] of inherited) {
-    if (result.has(key)) continue;
-    // A conflict the type redeclares: the redeclaration is its own declaration.
-    result.set(key, entries.length === 1 ? entries[0] : { identity: redeclaration(declaration, key), member: entries[0].member });
+    // A member the type declares itself hides inherited entries of the same
+    // Dart name; the `_N` siblings of an owned key are still visible on it, so
+    // the hiding is by name, not by key.
+    const own = result.get(key) ?? [];
+    const ownNames = new Set(own.map((entry) => emittedName(entry.member)));
+    const byName = new Map<string, { identity: object; member: Member }[]>();
+    for (const entry of entries) {
+      const name = emittedName(entry.member);
+      if (ownNames.has(name)) continue;
+      const list = byName.get(name) ?? [];
+      list.push(entry);
+      byName.set(name, list);
+    }
+    if (byName.size === 0) continue;
+    // A conflict the type redeclares: every restated name is its own declaration.
+    const exposed = [...own];
+    for (const [name, group] of byName) {
+      exposed.push(
+        group.length === 1
+          ? group[0]
+          : { identity: redeclaration(declaration, `${key}\u0000${name}`), member: group[0].member },
+      );
+    }
+    result.set(key, exposed);
   }
   stack.delete(declaration);
   return result;
@@ -868,11 +894,25 @@ function identityOf(member: Member): object {
   return Array.isArray(member.member) ? member.member : member.member;
 }
 
-/** A type's own instance members by key: the JavaScript name, or `[]` for its index signatures. */
-function ownMembers(declaration: Declaration, context: JsEmitContext): Map<string, Member> {
-  const result = new Map<string, Member>();
+/** The Dart name a member is emitted under: its own, or `JS$name` for an `Object` member's name (HD-28). */
+function emittedName(member: Member): string {
+  if (member.kind === "index") return "[]";
+  if (member.kind === "call") return "call";
+  const raw = dartName(member.member as IRBindingName);
+  return OBJECT_MEMBERS.has(raw) ? `JS$${raw}` : raw;
+}
+
+/**
+ * A type's own instance members by key: the JavaScript name, or `[]` for its
+ * index signatures. Every overload of a key, not only the first: each one is
+ * a Dart name the type declares.
+ */
+function allOwnMembers(declaration: Declaration, context: JsEmitContext): Map<string, Member[]> {
+  const result = new Map<string, Member[]>();
   const add = (key: string, member: Member) => {
-    if (!result.has(key)) result.set(key, member);
+    const list = result.get(key) ?? [];
+    list.push(member);
+    result.set(key, list);
   };
   for (const property of declaration.properties) if (!property.isStatic && !isComputed(property)) add(jsName(property), { kind: "property", member: property, context });
   for (const method of declaration.methods) if (!method.isStatic && !isComputed(method)) add(jsName(method), { kind: "method", member: method, context });
@@ -881,48 +921,96 @@ function ownMembers(declaration: Declaration, context: JsEmitContext): Map<strin
     const setter = declaration.setAccessors.find((candidate) => !candidate.isStatic && jsName(candidate) === jsName(getter));
     add(jsName(getter), { kind: "getter", member: getter, context, ...(setter ? { setter } : {}) });
   }
-  for (const setter of declaration.setAccessors) if (!setter.isStatic && !isComputed(setter)) add(jsName(setter), { kind: "setter", member: setter, context });
+  // A setter paired with a getter of the same key is that member's partner, not
+  // a second declaration of the key: it rides on the getter's entry, and the
+  // restatement below counts declarations, so a pair is one.
+  for (const setter of declaration.setAccessors) {
+    if (setter.isStatic || isComputed(setter)) continue;
+    const paired = declaration.getAccessors.some(
+      (getter) => !getter.isStatic && !isComputed(getter) && jsName(getter) === jsName(setter),
+    );
+    if (!paired) add(jsName(setter), { kind: "setter", member: setter, context });
+  }
   if (declaration.indexSignatures.length > 0) add("[]", { kind: "index", member: declaration.indexSignatures, context });
+  // A call signature is the `call` method it binds (D-34): a name two supertypes'
+  // signatures both reach is inherited from more than one extension type unless
+  // the type declares `call` itself.
+  if (declaration.kind === IRDeclKind.Interface && (declaration as IRInterface).callSignatures.length > 0)
+    add("call", { kind: "call", member: declaration as IRInterface, context });
   return result;
 }
 
 /**
- * The members a type must redeclare: those two of its supertypes both have
- * from different declarations, which the type does not declare itself. The
- * nearest is restated, in the environment of the supertype it came through,
- * with its getter-setter partner.
+ * The members a type must redeclare: names two of its supertypes both have
+ * from different declarations, which the type does not declare itself. Each
+ * is restated, in the environment of the supertype it came through, with its
+ * getter-setter partner. Every name of a conflicting key is checked, not only
+ * the key's first member: an overloaded method's `_N` siblings are distinct
+ * Dart names, and a name two supertypes share must be restated or the type
+ * inherits it from more than one extension type (D-35's restatement policy).
  */
 function conflictingMembers(declaration: Declaration, heritage: Heritage, partnerKeys: Set<string> = new Set()): Member[] {
+  const ownContext = heritage.parents[0]?.context ?? ({} as JsEmitContext);
   const own = new Set<string>();
-  for (const key of ownMembers(declaration, heritage.parents[0]?.context ?? ({} as JsEmitContext)).keys()) own.add(key);
+  for (const members of allOwnMembers(declaration, ownContext).values())
+    for (const member of members) own.add(emittedName(member));
   const seen = new Map<string, { identity: object; member: Member }[]>();
   for (const parent of heritage.parents) {
-    for (const [key, entry] of visibleMembers(parent.ir, parent.context)) {
+    for (const [key, entries] of visibleMembers(parent.ir, parent.context)) {
       const list = seen.get(key) ?? [];
-      if (!list.some((existing) => existing.identity === entry.identity)) list.push(entry);
+      for (const entry of entries)
+        if (!list.some((existing) => existing.identity === entry.identity)) list.push(entry);
       seen.set(key, list);
     }
   }
   const result: Member[] = [];
   for (const [key, entries] of seen) {
-    if (own.has(key) || entries.length < 2) continue;
-    result.push(entries[0].member);
-    // A getter or setter alone would leave its partner to conflict on: restate a sibling of the same name too.
-    if (entries[0].member.kind === "getter" && entries[0].member.setter) {
-      result.push({ kind: "setter", member: entries[0].member.setter, context: entries[0].member.context });
-    } else if (
-      (entries[0].member.kind === "getter" ||
-        (entries[0].member.kind === "property" && (entries[0].member.member as IRProperties).isReadonly)) &&
-      entries.some((entry) => entry.member.kind === "setter" || (entry.member.kind === "property" && !(entry.member.member as IRProperties).isReadonly))
-    ) {
-      partnerKeys.add(key);
-    } else if (entries[0].member.kind === "getter" || entries[0].member.kind === "setter") {
-      const partnerKind = entries[0].member.kind === "getter" ? "setter" : "getter";
-      for (const entry of entries) {
-        if (entry.member.kind === partnerKind) {
-          result.push(entry.member);
-          break;
-        }
+    const byName = new Map<string, { identity: object; member: Member }[]>();
+    for (const entry of entries) {
+      const name = emittedName(entry.member);
+      const list = byName.get(name) ?? [];
+      list.push(entry);
+      byName.set(name, list);
+    }
+    for (const [name, group] of byName) {
+      // One declaration provides this name, or the type declares it itself.
+      if (group.length < 2 || own.has(name)) continue;
+      result.push(...restate(key, group, entries, partnerKeys));
+    }
+  }
+  return result;
+}
+
+/**
+ * The nearest provider of one conflicting name, with the key's partner rules:
+ * a getter or setter alone would leave its partner to conflict on, so the
+ * partner of the getter's declaration is restated too, or the type declares
+ * the partner setter of the getter's type when the supertypes' setters
+ * disagree (D-35).
+ */
+function restate(
+  key: string,
+  group: readonly { identity: object; member: Member }[],
+  entries: readonly { identity: object; member: Member }[],
+  partnerKeys: Set<string>,
+): Member[] {
+  const result: Member[] = [];
+  const first = group[0].member;
+  result.push(first);
+  if (first.kind === "getter" && first.setter) {
+    result.push({ kind: "setter", member: first.setter, context: first.context });
+  } else if (
+    (first.kind === "getter" ||
+      (first.kind === "property" && (first.member as IRProperties).isReadonly)) &&
+    entries.some((entry) => entry.member.kind === "setter" || (entry.member.kind === "property" && !(entry.member.member as IRProperties).isReadonly))
+  ) {
+    partnerKeys.add(key);
+  } else if (first.kind === "getter" || first.kind === "setter") {
+    const partnerKind = first.kind === "getter" ? "setter" : "getter";
+    for (const entry of entries) {
+      if (entry.member.kind === partnerKind) {
+        result.push(entry.member);
+        break;
       }
     }
   }
@@ -1006,6 +1094,9 @@ function emitRedeclared(members: readonly Member[], owner: Owner): void {
         break;
       case "index":
         emitIndexSignatures(entry.member as IRIndexSignatures[], owner, context);
+        break;
+      case "call":
+        emitCallSignatures(entry.member as IRInterface, owner, context);
         break;
     }
   }

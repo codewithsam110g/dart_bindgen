@@ -271,7 +271,7 @@ D-05–D-15 is in [history/plan-s0-s6.md](history/plan-s0-s6.md).
 - **Ref:** `test/dart/jsinterop-gate.test.ts`, `test/jsinterop-backend.test.ts`
 
 ### D-35: js_interop output on real packages
-- **Status:** Accepted
+- **Status:** Refined by D-50
 - **Scope:** area: v2
 - **Date:** 2026-12-13
 - **Decision:** **Refines D-34 after generating 26 real npm packages ([v2-real-packages.md](v2-real-packages.md)).** In js_interop output: every type parameter is bounded by `JSAny?`, its TypeScript bound in a comment; a supertype is left out, with a comment and a diagnostic, when it would make the type implement itself (`HERITAGE_CYCLE`, seen through `Partial`, `Required`, `Readonly` and structural conformances), implement one generic type with two sets of type arguments (`HERITAGE_GENERIC_CONFLICT`, the first kept), or repeat a `package:web` type a project supertype already implements (`HERITAGE_OVERLAP`); a read-only member whose supertypes have setters of other types, or setters from two declarations, also declares a setter of the getter's type, and a redeclared getter restates its own setter; import prefixes avoid every identifier the library's code uses and Dart's built-in identifiers; only Dart primitives (`JSString`, `JSNumber`, `JSBoolean` and typedefs of them) are converted with `.toDart` / `.toJS` in call signatures. package:js output is unchanged (and v1 `package:js` output on those packages is left untouched for parity).
@@ -420,4 +420,12 @@ D-05–D-15 is in [history/plan-s0-s6.md](history/plan-s0-s6.md).
 - **Why:** the PJS head-to-head (2026-12-20) ended with implementer A at 26 of 26 packages compiling in `package:js` output, 0 analyzer errors, `dart:js_interop` output byte-identical on all 26 packages, the 9 previously compiling packages and every gate corpus byte-identical; these refinements are what made rule 11 hold. Implementer B (23 of 26) reported 1,996 `MEMBER_RESTATED` warnings under a literal reading of D-48's "each change gets a diagnostic", which would bury users in warnings for changes that lose nothing; point 8 keeps diagnostics for what users need to know.
 - **Supersedes:** D-48 (refines it).
 - **Ref:** [milestones/PJS.md](milestones/PJS.md), D-44, D-48
+
+### D-50: js_interop restates every conflicting Dart name (refines D-35)
+- **Status:** Accepted
+- **Scope:** area: v2
+- **Date:** 2026-12-20
+- **Decision:** **Refines D-35's restatement.** In `dart:js_interop` output, an extension type restates every Dart member name that two or more of its supertypes provide from different declarations and that the type does not declare itself, counted per Dart name, not per JavaScript key: each `_N` name of an overloaded method, each name of a key the type declares only some names of, and the `call` method that two supertypes' call signatures both reach. A getter and the setter it is paired with count as one declaration. The restated member comes from the nearest provider (`extends` before `implements`, source order within a clause), in that provider's environment, with D-35's partner-setter rules for accessors and D-34's rule that a restated `call` binds the first signature. Where the inherited signatures disagree, the nearest one wins on that type. A restatement carries no diagnostic (D-49 point 8: it loses nothing).
+- **Why:** Dart rejects an extension type that inherits one name from two extension types (`EXTENSION_TYPE_INHERITED_MEMBER_CONFLICT`). Restating by JavaScript key restated only a key's first member, so the other `_N` names stayed inherited from both supertypes: 72 errors in phaser read through a symlinked path (I-08), and the same failure in synthetic cases without that path. Counting per name also removed five restatements in maplibre-gl that had a single provider. Extension types do not check a redeclaration against the members it hides, so the nearest signature compiles whatever the others are. Alternative turned down: leaving one supertype out (`HERITAGE_DROPPED`), which loses assignability for a naming clash.
+- **Ref:** I-08, [milestones/I-08.md](milestones/I-08.md), `src/engine/emitter/jsinterop/declarations.ts` (`conflictingMembers`), `def_files/synthetic/jsinterop/realworld/`, `test/jsinterop-backend.test.ts`
 
