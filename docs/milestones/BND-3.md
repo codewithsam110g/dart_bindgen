@@ -1,6 +1,6 @@
 # BND-3 brief: the build tool opens eight more libraries
 
-**Status:** Approved
+**Status:** Done (2026-12-20, bindings repository `ae84f03`)
 **Implementer:** a fresh agent on Qwen4 35B-A3B (local, through OpenCode).
 **Branch:** none in this repository. The work happens in a local clone of the bindings repository
 (`dart_bindgen-bindings`) (public, `main` at `c2fb61d`); the planner commits and pushes.
@@ -46,5 +46,15 @@ None new without a reason in the report (prefer Node built-ins).
    result) and every library that still cannot meet the bar, with its reason.
 
 ## Planner rulings
+
+**2026-12-20, review of the report (Qwen4).** Accepted: six libraries added (socket.io-client, ol, three.js, pdfjs-dist,
+@codemirror/view, monaco-editor), each built twice byte-identically with a runtime test against the real module or AMD
+build; the repository offers 19. The three tool changes each have tests shown failing on the old code. Deviations
+accepted: ol generated from `index.d.ts` (its other entries bind `ol.default`, now I-21); monaco's `--js-root monaco`
+for `dart:js_interop` output too; the same-release-line check applied to the library's own runtime build only; build
+metadata refused in exact versions. The owner ruled (2026-12-20): maplibre-gl stays out while its
+`@maplibre/maplibre-gl-style-spec` declares ISC and ships BSD-3-Clause text, since D-47's check promises that the
+declared and shipped licences agree. highlight.js stays out until a CommonJS loading path is wanted (no browser build in
+its npm package). Committed and pushed by the planner.
 
 ## History
