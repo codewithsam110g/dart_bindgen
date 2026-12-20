@@ -1,5 +1,5 @@
 {
-  "comment": "Files that differ from dart_bindgen@1.1.1, per target, with the decision that changed them (package:js: PJS-5, D-48; js_interop: I-08, D-50; OVL (RS-32), where a literal-keyed overload is named after its literal; and I-04, where a declaration written with an initializer instead of a type annotation keeps the checker's type). Read by test/api/parity.test.ts. Only output that did not compile with 1.1.1 may be listed for a PJS change (D-48 rule 11); an I-04 file is listed even where 1.1.1's output compiled, because D-48 rule 11 yields to D-10 there (I-04 brief, recorded by the planner at the merge). Every other file of every corpus, the conformance cases and the CLI lines equal 1.1.1's byte for byte.",
+  "comment": "Files that differ from dart_bindgen@1.1.1, per target, with the decision that changed them (package:js: PJS-5, D-48; js_interop: I-08, D-50; OVL (RS-32), where a literal-keyed overload is named after its literal; I-04, where a declaration written with an initializer instead of a type annotation keeps the checker's type; and EXP (I-16 to I-19), where defaults bind what the runtime has, an explicit re-export is not hidden by the stars it disagrees with, a barrel whose only export is a default is written, and `export =` of a global declaration resolves). Read by test/api/parity.test.ts. Only output that did not compile with 1.1.1 may be listed for a PJS change (D-48 rule 11); an I-04 file is listed even where 1.1.1's output compiled, because D-48 rule 11 yields to D-10 there (I-04 brief, recorded by the planner at the merge). Every other file of every corpus, the conformance cases and the CLI lines equal 1.1.1's byte for byte.",
   "package:js": [
     {
       "set": "pjs",
@@ -150,6 +150,51 @@
       "set": "ovl",
       "path": "overloads.dart",
       "cause": "D-48 rule 3 (pre-existing 2.0.0 behaviour, not OVL): 1.1.1's output for this fixture emits `covariant` parameters on the subclass's extension members, which Dart rejects as a syntactic error (INVALID_USE_OF_COVARIANT_IN_EXTENSION, verified under 3.13); the current output without `covariant` compiles. OVL changes no `package:js` output"
+    },
+    {
+      "set": "three",
+      "path": "nodes/Nodes.dart",
+      "cause": "EXP (I-17): a routeless public-name alias binds the name its export list gives, not the declaration's local name (THREE.ModelNode, not THREE.Object3DNode)"
+    },
+    {
+      "set": "three",
+      "path": "nodes/accessors/ModelNode.dart",
+      "cause": "EXP (I-18): `export default` of an imported name re-exports the declaration under its own Dart name"
+    },
+    {
+      "set": "exp_defaults",
+      "path": "import-default.dart",
+      "cause": "EXP (I-18): a barrel whose only export is `export default X` is written and re-exports X"
+    },
+    {
+      "set": "exp_stars",
+      "path": "stars-entry.dart",
+      "cause": "EXP (I-17): an explicit re-export is exported from the declaration its list names, not hidden by the stars"
+    },
+    {
+      "set": "exp_stars",
+      "path": "star-types-entry.dart",
+      "cause": "EXP (I-17): a type-only explicit re-export wins over the stars the same way"
+    },
+    {
+      "set": "exp_barrel",
+      "path": "barrel-index.dart",
+      "cause": "EXP (I-18): a barrel whose only export is `export default X` is written and re-exports X"
+    },
+    {
+      "set": "exp_barrel",
+      "path": "gref-index.dart",
+      "cause": "EXP (I-19): `export =` of a global declaration resolves; the entry library is written and re-exports it"
+    },
+    {
+      "set": "exp_barrel",
+      "path": "gref-merged-index.dart",
+      "cause": "EXP (I-19): `export =` of a merged global declaration resolves; the entry library is written and re-exports it"
+    },
+    {
+      "set": "exp_alias",
+      "path": "alias-entry.dart",
+      "cause": "EXP (I-17): an explicit re-export is exported from the declaration its list names, not hidden by the stars"
     }
   ],
   "js_interop": [
@@ -262,6 +307,51 @@
       "set": "cli_the_verbose_linker_report",
       "path": "leaflet.dart",
       "cause": "OVL (RS-32): the leaflet corpus's literal-keyed overloads carry their literal names, as in the leaflet set"
+    },
+    {
+      "set": "three",
+      "path": "nodes/Nodes.dart",
+      "cause": "EXP (I-17): a routeless public-name alias binds the name its export list gives, not the declaration's local name (THREE.ModelNode, not THREE.Object3DNode)"
+    },
+    {
+      "set": "three",
+      "path": "nodes/accessors/ModelNode.dart",
+      "cause": "EXP (I-18): `export default` of an imported name re-exports the declaration under its own Dart name"
+    },
+    {
+      "set": "exp_defaults",
+      "path": "import-default.dart",
+      "cause": "EXP (I-18): a barrel whose only export is `export default X` is written and re-exports X"
+    },
+    {
+      "set": "exp_stars",
+      "path": "stars-entry.dart",
+      "cause": "EXP (I-17): an explicit re-export is exported from the declaration its list names, not hidden by the stars"
+    },
+    {
+      "set": "exp_stars",
+      "path": "star-types-entry.dart",
+      "cause": "EXP (I-17): a type-only explicit re-export wins over the stars the same way"
+    },
+    {
+      "set": "exp_barrel",
+      "path": "barrel-index.dart",
+      "cause": "EXP (I-18): a barrel whose only export is `export default X` is written and re-exports X"
+    },
+    {
+      "set": "exp_barrel",
+      "path": "gref-index.dart",
+      "cause": "EXP (I-19): `export =` of a global declaration resolves; the entry library is written and re-exports it"
+    },
+    {
+      "set": "exp_barrel",
+      "path": "gref-merged-index.dart",
+      "cause": "EXP (I-19): `export =` of a merged global declaration resolves; the entry library is written and re-exports it"
+    },
+    {
+      "set": "exp_alias",
+      "path": "alias-entry.dart",
+      "cause": "EXP (I-17): an explicit re-export is exported from the declaration its list names, not hidden by the stars"
     }
   ]
 }

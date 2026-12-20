@@ -26,6 +26,10 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- `--root-is-default` (library API `rootIsDefault`): with `--js-root R`, says
+  the script build's global is the module's default export itself, so
+  `export default X` binds `R` instead of `R.default` (D-58). hls.js and konva
+  need it.
 - A typed library API with two entry points (D-40). `dart_bindgen` runs in Node
   and in browsers: `generate()` over a file system you supply (in memory with
   `createMemoryFileSystem`, or the disk), `linkPackage()` for other packages'
@@ -59,6 +63,11 @@ All notable changes to this project will be documented in this file.
   `./matter`) and a package whose typings are an ambient `declare module`
   (maplibre-gl's `gl-matrix`) are no longer reported; `import("…")` types and
   `import x = require("…")` are now checked too. Generated output is unchanged.
+- Exports bind what the runtime has (D-59): chart.js's entry library exports
+  `Chart` and the 31 names its typings re-export explicitly, and
+  `Chart.Interaction` replaces a binding to `Chart._default` (I-17); konva's
+  and jQuery's entry libraries are written (I-18, I-19). Each was checked by
+  running Dart against the library's real browser build.
 - Windows: the CLI prints every path one way (I-13; the `-l` lines used `/`
   while the rest of the output used `\`), and the project's own test suite,
   Dart gate and real-package instrument run on Windows (I-12, I-14). On Windows

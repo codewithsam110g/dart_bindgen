@@ -189,6 +189,20 @@ export function localPathOf(facet: SymbolFacet): string[] | undefined {
   return placementOf(facet)?.localPath;
 }
 
+/**
+ * Whether a declaration is visible from the global scope: declared in a
+ * script file, or in a `declare global` block. `export = X` and
+ * `export default X` resolve `X` the way the checker does — the module's own
+ * scope first, then this one (I-19: `@types/jquery` declares `jQuery` in a
+ * file it reaches through `/// <reference path>`).
+ */
+function isGloballyVisible(facet: SymbolFacet): boolean {
+  if (facet.synthetic === "anonymousType") return false;
+  const scopes = facet.origin.scopes;
+  if (scopes.some((scope) => scope.kind === "global")) return true;
+  return !facet.origin.fileIsModule && scopes[0]?.kind !== "externalModule";
+}
+
 interface Head {
   fqns: string[];
   /** Some declaration of this name carries the `export` keyword. */
@@ -240,6 +254,8 @@ class ExportGraph {
   private readonly placements = new Map<string, Placement>();
   private readonly own = new Map<string, Map<string, OwnEntry>>();
   private readonly equalsOf = new Map<string, Resolved>();
+  /** Globally visible declarations by head name (I-19): what `export = X` falls back to. */
+  private readonly globals = new Map<string, string[]>();
 
   constructor(
     table: ModuleExportTable,
@@ -267,7 +283,17 @@ class ExportGraph {
         const facet = symbol.facets[0];
         if (!facet || symbol.minted) continue;
         const placement = placementOf(facet);
-        if (!placement) continue;
+        if (!placement) {
+          // A script file's or `declare global` declaration: globally visible,
+          // indexed by its head name for the `export =` fallback (I-19).
+          if (isGloballyVisible(facet)) {
+            const head = fqn.slice(fqn.indexOf("::") + 2).split("|")[0];
+            const list = this.globals.get(head) ?? [];
+            if (!list.includes(fqn)) list.push(fqn);
+            this.globals.set(head, list);
+          }
+          continue;
+        }
         this.placements.set(fqn, placement);
         const index = module(placement.moduleId, facet.origin.filePath);
         const headName = placement.localPath[0];
@@ -341,6 +367,22 @@ class ExportGraph {
     return undefined;
   }
 
+  /**
+   * The local binding `name` in a module, else a globally visible declaration
+   * (I-19): the checker resolves an assignment's name through the module scope
+   * into the global one, so `export = X` and `export default X` accept an `X`
+   * declared in a script file the module references. An export *list* does not
+   * (TypeScript rejects `export { X }` for a global: only local declarations
+   * can be exported from a module), so only assignment records fall back.
+   */
+  private localOrGlobal(index: ModuleIndex, name: string): OwnEntry | undefined {
+    const local = this.local(index, name);
+    if (local) return local;
+    const fqns = this.globals.get(name);
+    if (!fqns) return undefined;
+    return { kind: "decl", fqns: [...fqns].sort(), typeOnly: false };
+  }
+
   /** What `export = X` denotes, when the module has one that resolves. */
   private exportEquals(index: ModuleIndex): Resolved {
     if (this.equalsOf.has(index.id)) return this.equalsOf.get(index.id);
@@ -348,7 +390,7 @@ class ExportGraph {
     let resolved: Resolved;
     for (const record of index.records) {
       if (record.kind !== "assignment" || record.isDefault) continue;
-      const entry = this.local(index, record.expression.split(".")[0]);
+      const entry = this.localOrGlobal(index, record.expression.split(".")[0]);
       resolved = entry ? this.follow(entry, new Set()) : undefined;
       break;
     }
@@ -382,7 +424,7 @@ class ExportGraph {
     for (const record of index.records) {
       if (record.kind === "assignment") {
         if (record.isDefault && IDENTIFIER.test(record.expression)) {
-          set("default", this.local(index, record.expression));
+          set("default", this.localOrGlobal(index, record.expression));
         }
         continue;
       }
@@ -555,7 +597,7 @@ class ExportGraph {
 
   /** Resolves an assignment's expression to the declarations it names. */
   resolveAssignment(index: ModuleIndex, expression: string): string[] {
-    const entry = this.local(index, expression.split(".")[0]);
+    const entry = this.localOrGlobal(index, expression.split(".")[0]);
     if (!entry) return [];
     const result = this.follow(entry, new Set());
     return result && result !== AMBIGUOUS ? [...result.fqns] : [];

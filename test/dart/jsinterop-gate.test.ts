@@ -25,7 +25,7 @@ import { dartExecutable, machineFields } from "../../tools/dart";
 import { loadConformanceCases } from "../conformance/cases";
 import { loadLedger } from "../conformance/run";
 import { FILE_NAMES, hostileFiles } from "./hostile-text";
-import { FIXTURE_SETS, JS_ROOTS, PACKAGE_JS_ONLY } from "./fixtures";
+import { FIXTURE_SETS, JS_ROOTS, PACKAGE_JS_ONLY, ROOT_IS_DEFAULTS } from "./fixtures";
 
 const ENABLED = process.env.DARTIFY_DART === "1";
 const SYNTHETIC = "def_files/synthetic";
@@ -136,16 +136,22 @@ describe.skipIf(!ENABLED)("Dart acceptance gate, dart:js_interop output", () => 
     root = mkdtempSync(join(tmpdir(), "dartify-jsi-"));
     writeFileSync(join(root, "pubspec.yaml"), PUBSPEC);
     run("dart", ["pub", "get"], root);
-    const sets: [string, string[], string | undefined][] = [
-      ...Object.entries(FIXTURE_SETS).filter(([set]) => !PACKAGE_JS_ONLY.has(set)).map(([set, files]) => [set, files, JS_ROOTS[set]] as [string, string[], string | undefined]),
-      ...Object.entries(TEXT_SETS).map(([set, { files, jsRoot }]) => [set, files, jsRoot] as [string, string[], string | undefined]),
+    const sets: [string, string[], string | undefined, boolean][] = [
+      ...Object.entries(FIXTURE_SETS)
+        .filter(([set]) => !PACKAGE_JS_ONLY.has(set))
+        .map(
+          ([set, files]) =>
+            [set, files, JS_ROOTS[set], ROOT_IS_DEFAULTS[set] === true] as [string, string[], string | undefined, boolean],
+        ),
+      ...Object.entries(TEXT_SETS).map(([set, { files, jsRoot }]) => [set, files, jsRoot, false] as [string, string[], string | undefined, boolean]),
     ];
-    for (const [set, files, jsRoot] of sets) {
+    for (const [set, files, jsRoot, rootIsDefault] of sets) {
       await new Transpiler({
         files: files.map((file) => resolve(file)),
         outDir: join(root, "lib", "js_interop", set),
         target: "js_interop",
         ...(jsRoot ? { jsRoot } : {}),
+        ...(rootIsDefault ? { rootIsDefault: true } : {}),
       }).transpile();
     }
     // Every js_facade_gen reference case, through transpileFromString (the single-file path).

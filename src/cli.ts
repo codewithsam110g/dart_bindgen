@@ -94,6 +94,13 @@ const argv = yargs(hideBin(process.argv))
     describe: "Global that module libraries are reached through (e.g. THREE)",
     group: MAIN_OPTIONS,
   })
+  .option("root-is-default", {
+    type: "boolean",
+    describe:
+      "The global named by --js-root (or by export as namespace) is the module's default export itself, as hls.js's window.Hls is the Hls class: export default binds the root, not <root>.default (I-16)",
+    default: false,
+    group: MAIN_OPTIONS,
+  })
   .option("target", {
     type: "string",
     choices: ["package:js", "js_interop"],
@@ -262,6 +269,7 @@ async function processFiles(files: string[], options: CliOptions): Promise<numbe
     fileSystem: createNodeFileSystem(),
     inputs: files,
     ...(options.jsRoot ? { jsRoot: options.jsRoot } : {}),
+    ...(options.rootIsDefault ? { rootIsDefault: true } : {}),
     target: options.target,
     ...(options.basePath ? { basePath: toCorePath(path.resolve(options.basePath)) } : {}),
     ...(options.tsconfig ? { tsconfig: toCorePath(path.resolve(process.cwd(), options.tsconfig)) } : {}),

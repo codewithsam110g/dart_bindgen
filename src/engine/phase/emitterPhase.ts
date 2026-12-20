@@ -81,6 +81,12 @@ export function renderAllFiles(
   const reexportsRendered = (record: ResolvedModuleExport): boolean => {
     if (namespaceTargets(record).length > 0) return true;
     if (record.kind === "star") return record.targetFile !== undefined && emitting.has(record.targetFile);
+    if (record.kind === "assignment") {
+      // `export default X` / `export = X` re-export a declaration too (I-18):
+      // a barrel whose only export is one still becomes a library, and the
+      // one says what the entry exposes (HD-18: the declaration's own name).
+      return record.targets.some((fqn) => emitting.has(sourceFileOfFQN(fqn)));
+    }
     if (record.kind !== "named") return false;
     if (record.targetFile !== undefined && emitting.has(record.targetFile)) return true;
     // A name re-exported through a chain or an import is declared elsewhere.

@@ -31,6 +31,8 @@ export interface RoutePlan {
    * public name's own binding points (HD-18).
    */
   routedAs(fqn: string, entry: string, name: string): readonly string[] | undefined;
+  /** Whether any input exports this declaration at runtime, with or without a root. */
+  hasRuntimeRoute(fqn: string): boolean;
   /** A declaration needing a runtime path that no input exports. */
   isMissing(fqn: string): boolean;
   /** Path conflicts, attributed to the library of the first declaration involved. */
@@ -76,7 +78,7 @@ function describe(fqn: string): string {
   return `${logical} in ${basename(sourceFileOfFQN(fqn))}`;
 }
 
-export function planRoutes(program: LinkedProgram, jsRoot: string | undefined): RoutePlan {
+export function planRoutes(program: LinkedProgram, jsRoot: string | undefined, rootIsDefault = false): RoutePlan {
   const rootOf = (entry: string): string | undefined =>
     isAmbientModuleId(entry) ? jsRoot : umdRootOf(program, entry) ?? jsRoot;
 
@@ -97,7 +99,16 @@ export function planRoutes(program: LinkedProgram, jsRoot: string | undefined): 
     // A root is a dotted path (`--js-root a.b`); an export name is one key.
     const candidates = exportedAt.flatMap((route) => {
       const root = rootOf(route.entry);
-      return root ? [[...root.split("."), ...route.path]] : [];
+      if (!root) return [];
+      // The option says the root's value is the default export itself (I-16:
+      // hls.js's `window.Hls` is the class, not an object with a `.default`),
+      // so a module's own default export binds the root, not `<root>.default`
+      // — and whatever sits under that default (a namespace's members) sits
+      // directly on the root.
+      if (rootIsDefault && route.path[0] === "default") {
+        return [[...root.split("."), ...route.path.slice(1)]];
+      }
+      return [[...root.split("."), ...route.path]];
     });
     const file = sourceFileOfFQN(fqn);
     if (candidates.length > 0) {
@@ -148,6 +159,8 @@ export function planRoutes(program: LinkedProgram, jsRoot: string | undefined): 
       );
       return root && route ? [...root.split("."), ...route.path] : undefined;
     },
+    hasRuntimeRoute: (fqn) =>
+      (program.moduleExports.routes.get(fqn) ?? []).some((route) => !route.typeOnly),
     isMissing: (fqn) => missing.has(fqn),
     conflictsOf: (file) => files.get(file)?.conflicts ?? [],
     // Sorted: the order symbols were registered in is not part of the plan.

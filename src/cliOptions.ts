@@ -25,6 +25,7 @@ export interface ParsedArgs {
   dryRun?: boolean;
   watch?: boolean;
   jsRoot?: string;
+  rootIsDefault?: boolean;
   target?: string;
   skipFormatting?: boolean;
   generateHtml?: boolean;
@@ -44,6 +45,8 @@ export interface CliOptions {
   dryRun: boolean;
   watch: boolean;
   jsRoot?: string;
+  /** The root's value is the module's default export itself (`--root-is-default`, I-16). */
+  rootIsDefault: boolean;
   /** `--target`: the output format. */
   target: OutputTarget;
   /**
@@ -142,6 +145,7 @@ export function resolveCliOptions(args: ParsedArgs): CliOptions {
     dryRun: args.dryRun ?? false,
     watch: args.watch ?? false,
     ...(args.jsRoot !== undefined ? { jsRoot: args.jsRoot } : {}),
+    rootIsDefault: args.rootIsDefault ?? false,
     target,
     toStdout,
   };

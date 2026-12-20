@@ -24,6 +24,8 @@ export interface TestProgramOptions {
   /** The files the user names; default: all of them. Others are dependencies. */
   inputs?: string[];
   jsRoot?: string;
+  /** The root's value is the default export itself (the CLI's `--root-is-default`). */
+  rootIsDefault?: boolean;
   target?: OutputTarget;
 }
 
@@ -64,6 +66,7 @@ export async function withTestProgram<T>(
         files: inputs,
         outDir: join(root, "out"),
         ...(options.jsRoot ? { jsRoot: options.jsRoot } : {}),
+        ...(options.rootIsDefault !== undefined ? { rootIsDefault: options.rootIsDefault } : {}),
         ...(options.target ? { target: options.target } : {}),
       });
     const { program } = await make().analyzeProgram();

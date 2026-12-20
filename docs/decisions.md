@@ -70,7 +70,7 @@ ID, when a brief cites an entry.
 | v2 | D-06, D-34, D-35, D-50, D-57 |
 | pipeline | D-19, D-51, D-53 |
 | symbols | D-21 |
-| emitter | D-23, D-24, D-25, D-26, D-48, D-49 |
+| emitter | D-23, D-24, D-25, D-26, D-48, D-49, D-58, D-59 |
 | release | D-30, D-36 |
 | toolchain | D-32 |
 | site | D-39, D-46, D-47, D-52, D-54, D-55, D-56 |

@@ -1,8 +1,10 @@
 import { basename, extname } from "../../../paths";
 import { Symbol, SymbolFacet } from "@/symbol";
+import { sourceFileOfFQN } from "@/symbol/fqn";
 import { isDeclarationFileName, stripDeclarationSuffix } from "@/resolution/declarationFile";
 import { IRDeclKind } from "@ir/declaration";
 import { DART_RESERVED_WORDS } from "@engine/semantic/keywords";
+import { LinkedProgram } from "@engine/phase/linkerPhase";
 import {
   Backend,
   BackendDiagnostic,
@@ -54,6 +56,12 @@ export interface PackageJsOptions {
    * declarations then bind `THREE.<name>` instead of bare globals.
    */
   jsRoot?: string;
+  /**
+   * The root's value is the module's default export itself (I-16): `export
+   * default X` binds the root, not `<root>.default`. Without it the default
+   * binds `<root>.default` as it always has.
+   */
+  rootIsDefault?: boolean;
 }
 
 export function createPackageJsBackend(options: PackageJsOptions = {}): Backend {
@@ -67,7 +75,7 @@ export function createPackageJsBackend(options: PackageJsOptions = {}): Backend 
       const index = new ProgramIndex(inputs[0].program.symbols, inputs[0].outputPathOfFile);
       // Paths depend on other files' export lists, so they are planned once per
       // render over the whole program (HD-17).
-      const routes = planRoutes(inputs[0].program, options.jsRoot);
+      const routes = planRoutes(inputs[0].program, options.jsRoot, options.rootIsDefault);
       const drafts = new Map<string, LibraryDraft>();
       for (const input of inputs) {
         const cached = session?.cache.get(input.sourceFile) as LibraryDraft | undefined;
@@ -103,7 +111,7 @@ export function createPackageJsBackend(options: PackageJsOptions = {}): Backend 
           routeKey: "",
         });
       }
-      const hidden = resolveExports(drafts);
+      const hidden = resolveExports(drafts, explicitExportOrigins(inputs[0].program));
       const result = new Map<string, RenderedLibrary>();
       for (const [file, draft] of drafts) {
         const exportLines = [
@@ -148,12 +156,43 @@ export function formatExport(directive: ReExport, hide: readonly string[]): stri
 }
 
 /**
+ * What each file's own export lists explicitly re-export, and the file each
+ * name denotes (I-17): TypeScript exports a name an explicit `export { … }`
+ * list carries from that declaration, over what an `export *` would supply,
+ * and the export graph resolves it that way (a module's own entries win over
+ * its stars). The Dart hide lists must resolve the same way, or an entry
+ * library hides the very names its typings re-export explicitly (chart.js's
+ * `Chart`). A name whose declarations span files, or that the file declares
+ * itself, keeps the star rules below.
+ */
+export function explicitExportOrigins(program: LinkedProgram): Map<string, Map<string, string>> {
+  const result = new Map<string, Map<string, string>>();
+  for (const [file, records] of program.moduleExports.byFile) {
+    let names: Map<string, string> | undefined;
+    for (const record of records) {
+      if (record.kind !== "named") continue;
+      for (const element of record.resolvedElements ?? []) {
+        if (element.fqns.length === 0 || element.namespaceFile) continue;
+        const origins = new Set(element.fqns.map(sourceFileOfFQN));
+        if (origins.size !== 1) continue;
+        if (!names) result.set(file, (names = new Map()));
+        names.set(element.name, [...origins][0]);
+      }
+    }
+  }
+  return result;
+}
+
+/**
  * Computes `hide` lists so no library exports one name from two different
  * declarations — a Dart error (`AMBIGUOUS_EXPORT`). This matches TypeScript,
- * where a name supplied by two `export *` sources is simply not exported.
+ * where a name supplied by two `export *` sources is simply not exported —
+ * and a name the library's own export list re-exports explicitly is exported
+ * from the declaration that list names, over any star (I-17).
  */
 export function resolveExports(
   drafts: ReadonlyMap<string, LibraryDraft>,
+  explicit: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map(),
 ): Map<string, Map<string, string[]>> {
   const hidden = new Map<string, Map<string, string[]>>();
   const memo = new Map<string, Map<string, Set<string>>>();
@@ -168,6 +207,12 @@ export function resolveExports(
     if (!draft || active.has(file)) return own;
     active.add(file);
 
+    const declared = explicit.get(file) ?? new Map<string, string>();
+    // The file a name's explicit re-export denotes, when the library does not
+    // declare the name itself (a declaration of its own keeps the rules below).
+    const explicitOrigin = (name: string): string | undefined =>
+      own.has(name) ? undefined : declared.get(name);
+
     const provided = draft.reExports.map((directive) => {
       const names = new Map<string, Set<string>>();
       for (const [name, origins] of exportsOf(directive.targetFile)) {
@@ -179,10 +224,24 @@ export function resolveExports(
     const origins = new Map<string, Set<string>>();
     const sources = new Map<string, number>();
     for (const [name, from] of own) origins.set(name, new Set(from));
+    // An explicit re-export wins over a star's contribution (I-17): the name
+    // denotes the declaration the export list names, so a star supplying
+    // another declaration cannot make it ambiguous, and only a directive
+    // reaching that declaration keeps it.
+    const kept = new Map<string, Set<string>>();
     for (const names of provided) {
       for (const [name, from] of names) {
+        const origin = explicitOrigin(name);
+        if (origin !== undefined) {
+          if (from.size === 1 && from.has(origin)) {
+            const set = kept.get(name) ?? new Set<string>();
+            set.add(origin);
+            kept.set(name, set);
+          }
+          continue;
+        }
         const set = origins.get(name) ?? new Set<string>();
-        from.forEach((origin) => set.add(origin));
+        from.forEach((each) => set.add(each));
         origins.set(name, set);
         sources.set(name, (sources.get(name) ?? 0) + 1);
       }
@@ -192,15 +251,26 @@ export function resolveExports(
     );
     const hides = new Map<string, string[]>();
     draft.reExports.forEach((directive, i) => {
-      const hide = [...provided[i].keys()].filter((name) => ambiguous.has(name));
+      const hide = [...provided[i].keys()].filter((name) => {
+        const origin = explicitOrigin(name);
+        if (origin !== undefined) {
+          const from = provided[i].get(name)!;
+          return !(from.size === 1 && from.has(origin));
+        }
+        return ambiguous.has(name);
+      });
       if (hide.length > 0) hides.set(directive.uri, hide);
     });
     if (hides.size > 0) hidden.set(file, hides);
 
     const result = new Map(own);
+    for (const [name, from] of kept) result.set(name, from);
     for (const names of provided) {
       for (const [name, from] of names) {
-        if (!ambiguous.has(name)) result.set(name, from);
+        if (ambiguous.has(name)) continue;
+        // An explicit name is exported only through the directives above.
+        if (explicitOrigin(name) !== undefined) continue;
+        result.set(name, from);
       }
     }
     active.delete(file);

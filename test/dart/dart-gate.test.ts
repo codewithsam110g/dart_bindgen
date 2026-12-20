@@ -26,7 +26,7 @@ import { runAllCases } from "../conformance/run";
 import { FILE_NAMES, hostileFiles } from "./hostile-text";
 import { checkRegistry } from "../../tools/browserTypes";
 import { dartExecutable, machineFields } from "../../tools/dart";
-import { FIXTURE_SETS, JS_ROOTS } from "./fixtures";
+import { FIXTURE_SETS, JS_ROOTS, ROOT_IS_DEFAULTS } from "./fixtures";
 
 export { FIXTURE_SETS };
 
@@ -127,6 +127,7 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
         // target is named rather than inherited from the default (D-27).
         target: "package:js",
         ...(JS_ROOTS[set] ? { jsRoot: JS_ROOTS[set] } : {}),
+        ...(ROOT_IS_DEFAULTS[set] ? { rootIsDefault: true } : {}),
       }).transpile();
     }
     mkdirSync(join(root, "lib", "consumers"), { recursive: true });

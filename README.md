@@ -163,6 +163,9 @@ Options:
       --dry-run                   Show what would be processed without writing files
   -w, --watch                     Rebuild incrementally whenever an input changes
       --js-root <name>            Global that module libraries are reached through (e.g. THREE)
+      --root-is-default           The --js-root global is the module's default export itself
+                                  (hls.js's window.Hls is the Hls class): export default binds
+                                  the root, not <root>.default
       --target <format>           js_interop (the default, dart:js_interop with package:web) or
                                   package:js (js_facade_gen-compatible)
   -h, --help                      Show help
@@ -185,6 +188,9 @@ dart_bindgen -d "types/**/*.d.ts" -o ./generated --watch
 # A module library loaded as a <script> global (three.js exposes THREE)
 dart_bindgen -d "node_modules/@types/three/index.d.ts" -o ./generated --js-root THREE
 
+# A script build whose global is the default export itself (hls.js's window.Hls is the Hls class)
+dart_bindgen -d "node_modules/hls.js/dist/hls.d.ts" -o ./generated --js-root Hls --root-is-default
+
 # package:js bindings (the js_facade_gen shape) instead of the default dart:js_interop
 dart_bindgen -d "types/**/*.d.ts" -o ./generated --target package:js
 ```
@@ -204,7 +210,11 @@ declaration happens to be written:
 
 - `export { Widget as Gadget } from "./widgets"` binds `R.Gadget`;
 - a default export of an input file binds `R.default`
-  (`export { default as Tool } from "./tool"` binds `R.Tool`);
+  (`export { default as Tool } from "./tool"` binds `R.Tool`) — unless
+  `--root-is-default` says the global is the default export itself (hls.js's
+  `window.Hls` is the class, konva's `window.Konva` the Konva object), which
+  the typings cannot show; then the default binds `R` and whatever sat under
+  it (a namespace's members) sits directly on `R`;
 - `export = fn` makes `fn` the root itself, so `declare namespace fn { … }`
   members bind `R.member` (the lodash shape), not `R.fn.member`;
 - `export * as ns from "./m"` adds `ns.` to the path (`R.ns.foo`);
@@ -679,6 +689,7 @@ const result = await generate({
   fileSystem: createNodeFileSystem(),
   inputs: selection.files, // absolute POSIX paths, ready for generate()
   jsRoot: "THREE", // the CLI's --js-root
+  // rootIsDefault: true, // the CLI's --root-is-default: the global is the default export itself
 });
 if (result.ok) await writeFiles(result.files, "./generated");
 ```

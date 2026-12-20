@@ -1,6 +1,6 @@
 # EXP brief: default exports, explicit re-exports and `export =` bind what the runtime has
 
-**Status:** Approved
+**Status:** Done (2026-12-20, merged into `dev`)
 **Implementer:** a fresh agent on Qwen4 35B-A3B (local, through OpenCode).
 **Branch:** a worktree the planner creates from `dev` after this brief's commit.
 **Decisions:** D-11, D-14, D-21, D-25, D-40, D-43, D-48 (rule 11), D-51, D-57, HD-17, HD-18, HD-19, HD-20, HD-21. Read each
@@ -52,5 +52,15 @@ None.
 3. The EXP-5 enumeration and the EXP-7 list of changed files are in the report; 26 of 26 compile in both targets.
 
 ## Planner rulings
+
+**2026-12-20, review of the report (Qwen4).** Accepted; recorded as D-58 (`--root-is-default`) and D-59 (the export
+rules). The four libraries run in Chrome against their real builds after the fix and failed before (hls.js at runtime,
+chart.js, konva and jQuery at compile time); 26 of 26 compile in both targets; ten real-package libraries changed, each
+listed. Deviations accepted: the alias rule applied uniformly, which also changed one ol and two three.js libraries
+(they now bind their export-list names, which is the form the module namespace has); the option covers a namespace
+default's members; `tools/realPackages.ts` runs hls.js and konva with the option. Merge conflicts in `docs/issues.md`
+(WFX's I-12 to I-15 rows) and an import line in `test/dart/dart-gate.test.ts` were resolved by the planner. Follow-ups
+outside this repository: the bindings repository can now offer hls.js, konva, jQuery and chart.js's entry; the Sort
+race demo can import chart.js's entry.
 
 ## History

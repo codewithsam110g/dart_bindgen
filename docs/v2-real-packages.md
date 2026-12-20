@@ -59,7 +59,10 @@ in `package:js` output and 2,430 in `js_interop` output.
 Entry points: the `types` file of each package, or `index.d.ts` for the
 `@types` packages; `ol` adds `Map`, `View`, `layer/Tile` and `source/OSM`;
 `--js-root` is the global the package's script build defines where its typings
-are modules (listed in `tools/realPackages.ts`).
+are modules (listed in `tools/realPackages.ts`). `--root-is-default` (EXP, I-16)
+is set for `hls.js` and `konva`: their script builds put the default export on
+the global itself (`window.Hls` is the Hls class, `window.Konva` the Konva
+object), so `export default X` binds the root, not `<root>.default`.
 
 The figures are from the I-09 run (2026-12-20, Dart SDK 3.13.5), taken both
 through a symlinked path (`/tmp` on macOS) and through the real paths: the two
@@ -69,6 +72,32 @@ phaser writes 2 libraries in each output; read through the symlink before I-09
 it wrote 3, with every member of its interfaces doubled, and its `js_interop`
 output had 72 analyzer errors in `1.1.1` (I-08 fixed that, D-50). A pnpm
 install puts packages behind symlinks and used to hit I-09; it does not now.
+
+## EXP re-run (I-16 to I-19, 2026-12-20)
+
+The EXP brief re-ran the 26 packages after its fixes (Dart SDK 3.13.5, same
+pinned packages): **26 of 26 compile in both outputs, 0 analyzer errors, 0
+`EMIT_ERROR`**, with `hls.js` and `konva` generated with `--root-is-default`.
+Eleven generated libraries changed, in both outputs alike, each a fix the brief
+names:
+
+| Library | File | Why it changed |
+|---|---|---|
+| chart.js | `types.dart` (the entry) | the explicit re-exports are no longer hidden by the stars: the entry exports the 32 names its typings re-export explicitly (I-17) |
+| chart.js | `core/index.dart`, `helpers/index.dart` | a public-name alias of a declaration no input routes binds the name its export list gives: `Chart.Interaction`, `Chart.layouts`, `Chart.registry` (the UMD build has them), `Chart.easingEffects` — not `Chart._default` / `Chart.effects`, which it does not (I-17) |
+| hls.js | `hls.dart` | `--root-is-default`: the Hls class binds `Hls`, not `Hls.default` (I-16). Without the option the output is byte-identical to the run above |
+| konva | `index.dart` (new), `_FullInternals.dart` | the entry library is written and re-exports `Konva` (I-18); with `--root-is-default` the const binds `Konva` (I-16). Without the option only `index.dart` is new |
+| @types/jquery | `index.dart` (new) | `export = jQuery` resolves to the global declaration; the entry library is written and re-exports `jQuery` (I-19) |
+| ol | `source.dart` | the same alias class as chart.js's: the four loader aliases (`createArcGISRestLoader`, `createMapGuideLoader`, `createStaticLoader`, `createWMSLoader`) bind the name their export list gives, not the declaring function's own name. ol is ESM-only and the root is a convention, so no runtime checks either path; the compile result is unchanged |
+| @types/three | `src/nodes/Nodes.dart`, `src/nodes/accessors/ModelNode.dart` | the same alias class: the `ModelNode` alias binds `THREE.ModelNode`, not `THREE.Object3DNode` (the default `ModelNode.js` exports is `Object3DNode`). `ModelNode.dart` also re-exports its default's declaration (`export 'Object3DNode.dart' show JS$Object3DNode;`, I-18's rule for a default of an imported name). No runtime checks either path (the nodes are not in the entry's export graph); the compile result is unchanged |
+
+Library counts: konva 34 / 33 → 35 / 34 and @types/jquery 4 / 4 → 5 / 5 (both
+outputs); every other package writes the same number of libraries. The four
+libraries the brief names run in headless Chrome against their real browser
+builds after the fix (hls.js `Hls.isSupported()`, chart.js `Chart.version`,
+konva `Konva.version`, jQuery `jQuery.fn.jquery`); before it each failed — at
+dart2js for chart.js, konva and jQuery (the entry library hid the name or was
+never written) and at runtime for hls.js (`Hls.default` is undefined).
 
 ## What the run changed in the `js_interop` output
 

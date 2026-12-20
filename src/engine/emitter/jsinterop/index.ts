@@ -11,7 +11,7 @@ import {
   SUPPORT_LIBRARY,
 } from "../backend";
 import { EmittedDeclaration, isJsPropertyPath, jsPath } from "../packagejs/declarations";
-import { declareTopLevel, formatExport, libraryName, LibraryDraft, resolveExports } from "../packagejs/index";
+import { declareTopLevel, explicitExportOrigins, formatExport, libraryName, LibraryDraft, resolveExports } from "../packagejs/index";
 import { LibraryPlan, siblingUri } from "../packagejs/library";
 import { EXPORTS_MARKER } from "../packagejs/markers";
 import { ProgramIndex, sdkAugmentation } from "../packagejs/program";
@@ -56,6 +56,8 @@ const WHOLE_IMPORTS: ReadonlySet<string> = new Set([JS_INTEROP, JS_INTEROP_UNSAF
 export interface JsInteropOptions {
   /** As for the `package:js` backend: the global that module libraries are reached through. */
   jsRoot?: string;
+  /** As for the `package:js` backend: the root's value is the default export itself (I-16). */
+  rootIsDefault?: boolean;
 }
 
 const JS_INTEROP_EMITTERS: PublicNameEmitters = {
@@ -145,7 +147,7 @@ export function createJsInteropBackend(options: JsInteropOptions = {}): Backend 
         topLevelNames,
         hasJsInteropHostMapping,
       );
-      const routes = planRoutes(inputs[0].program, options.jsRoot);
+      const routes = planRoutes(inputs[0].program, options.jsRoot, options.rootIsDefault);
       // One literal-keyed overload naming per render, shared by every library
       // of it: a restated member carries the name its declaring type gave it
       // (RS-32). A watch rebuild links a new program and gets a fresh one.
@@ -180,7 +182,7 @@ export function createJsInteropBackend(options: JsInteropOptions = {}): Backend 
           routeKey: "",
         });
       }
-      const hidden = resolveExports(drafts);
+      const hidden = resolveExports(drafts, explicitExportOrigins(inputs[0].program));
       const result = new Map<string, RenderedLibrary>();
       for (const [file, draft] of drafts) {
         const exportLines = [

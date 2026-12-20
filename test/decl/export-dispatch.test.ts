@@ -596,3 +596,162 @@ describe("every corpus the export fixtures define renders without losing a decla
     }
   });
 });
+
+describe("defaults, explicit re-exports and export = bind what the runtime has (EXP)", () => {
+  test("EXP-1: with the option the default export binds the root itself (I-16, hls.js)", async () => {
+    await withTestProgram(
+      {
+        "entry.d.ts": [
+          "declare class Widget { static run(): void }",
+          "export default Widget;",
+          "export declare const version: string;",
+        ].join("\n"),
+      },
+      { jsRoot: "Root", rootIsDefault: true },
+      (program) => {
+        expect(bindings(program.dart.get("entry.d.ts")!)).toEqual({ Widget: "Root", version: "Root.version" });
+        expect(program.dart.get("entry.d.ts")!).not.toContain("Root.default");
+        expect(program.diagnostics).toEqual([]);
+        expectValidPaths(program);
+      },
+    );
+  });
+
+  test("EXP-1: the option leaves a default function's named exports and renamed defaults alone", async () => {
+    await withTestProgram(
+      {
+        "entry.d.ts": ["export default function named(): void;", "export declare const other: 1;"].join("\n"),
+      },
+      { jsRoot: "Root", rootIsDefault: true },
+      ({ dart }) => {
+        expect(bindings(dart.get("entry.d.ts")!)).toEqual({ named: "Root", other: "Root.other" });
+      },
+    );
+  });
+
+  test("EXP-2a: an explicit re-export is exported, not hidden by the two stars (I-17, chart.js)", async () => {
+    await withTestProgram(
+      {
+        "a.d.ts": "export declare const Thing: 1;\n",
+        "b.d.ts": "export declare const Thing: 2;\n",
+        "entry.d.ts": 'export * from "./a";\nexport { Thing } from "./b";\nexport * from "./b";\n',
+      },
+      { inputs: ["entry.d.ts"] },
+      ({ dart }) => {
+        const entry = dart.get("entry.d.ts")!;
+        expect(entry).toContain("export 'a.dart' hide Thing;");
+        expect(entry).toContain("export 'b.dart';");
+        expect(entry).not.toContain("export 'b.dart' hide");
+      },
+    );
+  });
+
+  test("EXP-2a: against one star the explicit re-export names the declaration, not the star's", async () => {
+    await withTestProgram(
+      {
+        "dep-x.d.ts": "export declare const Thing: 1;\n",
+        "dep-y.d.ts": "export declare const Thing: 2;\n",
+        "entry.d.ts": 'export * from "./dep-x";\nexport { Thing } from "./dep-y";\n',
+      },
+      { inputs: ["entry.d.ts"] },
+      ({ dart }) => {
+        const entry = dart.get("entry.d.ts")!;
+        expect(entry).toContain("export 'dep-x.dart' hide Thing;");
+        expect(entry).toContain("export 'dep-y.dart' show Thing;");
+      },
+    );
+  });
+
+  test("EXP-2a: a type-only explicit re-export wins over the stars the same way", async () => {
+    await withTestProgram(
+      {
+        "a.d.ts": "export interface Thing { a: number }\n",
+        "b.d.ts": "export interface Thing { b: number }\n",
+        "entry.d.ts": 'export * from "./a";\nexport type { Thing } from "./b";\nexport * from "./b";\n',
+      },
+      { inputs: ["entry.d.ts"] },
+      ({ dart }) => {
+        const entry = dart.get("entry.d.ts")!;
+        expect(entry).toContain("export 'a.dart' hide Thing;");
+        expect(entry).toContain("export 'b.dart';");
+        expect(entry).not.toContain("export 'b.dart' hide");
+      },
+    );
+  });
+
+  test("EXP-2a: without an explicit re-export a name two stars supply differently stays hidden", async () => {
+    await withTestProgram(
+      {
+        "a.d.ts": "export declare const Thing: 1;\n",
+        "b.d.ts": "export declare const Thing: 2;\n",
+        "entry.d.ts": 'export * from "./a";\nexport * from "./b";\n',
+      },
+      { inputs: ["entry.d.ts"] },
+      ({ dart }) => {
+        const entry = dart.get("entry.d.ts")!;
+        expect(entry).toContain("export 'a.dart' hide Thing;");
+        expect(entry).toContain("export 'b.dart' hide Thing;");
+      },
+    );
+  });
+
+  test("EXP-2b: an alias of a declaration no input routes binds the name its export list gives (I-17)", async () => {
+    await withTestProgram(
+      {
+        "thing.d.ts": "declare const _default: { z(): number };\nexport default _default;\n",
+        "core.d.ts": 'export { default as Interaction } from "./thing";\n',
+        "pub.d.ts": "export declare const Interaction: { z(): number };\n",
+        "entry.d.ts": 'export * from "./core";\nexport { Interaction } from "./pub";\nexport * from "./pub";\n',
+      },
+      { inputs: ["entry.d.ts"], jsRoot: "Root" },
+      ({ dart }) => {
+        const core = dart.get("core.d.ts")!;
+        expect(core).toContain('@JS("Root.Interaction")');
+        expect(core).not.toContain("Root._default");
+      },
+    );
+  });
+
+  test("EXP-3: a barrel whose only export is a default re-export writes its library (I-18, konva)", async () => {
+    await withTestProgram(
+      {
+        "full.d.ts": "export declare const Konva: { version: string };\n",
+        "index.d.ts": 'import { Konva } from "./full";\nexport default Konva;\n',
+      },
+      { inputs: ["index.d.ts"] },
+      ({ dart }) => {
+        expect(dart.has("index.d.ts")).toBe(true);
+        expect(dart.get("index.d.ts")!).toContain("export 'full.dart' show Konva;");
+      },
+    );
+  });
+
+  test("EXP-3: a default of a name nothing declares writes no library and says so", async () => {
+    await withTestProgram(
+      { "index.d.ts": "export default Missing;\n" },
+      { inputs: ["index.d.ts"] },
+      ({ dart, program }) => {
+        expect(dart.has("index.d.ts")).toBe(false);
+        expect(program.moduleExports.diagnostics.map((d) => [d.code, d.message])).toEqual([
+          ["MODULE_EXPORT_UNRESOLVED", "export default Missing does not name a declaration in this file"],
+        ]);
+      },
+    );
+  });
+
+  test("EXP-4: export = of a global declaration resolves, and the entry library is written (I-19)", async () => {
+    await withTestProgram(
+      {
+        "decl.d.ts": "declare const Thing: { x: number };\n",
+        "index.d.ts": '/// <reference path="decl.d.ts" />\nexport = Thing;\n',
+      },
+      { inputs: ["index.d.ts"] },
+      ({ dart, program }) => {
+        expect(program.moduleExports.diagnostics).toEqual([]);
+        expect(dart.has("index.d.ts")).toBe(true);
+        expect(dart.get("index.d.ts")!).toContain("export 'decl.dart' show Thing;");
+        expect(bindings(dart.get("decl.d.ts")!)).toEqual({ Thing: "Thing" });
+      },
+    );
+  });
+});

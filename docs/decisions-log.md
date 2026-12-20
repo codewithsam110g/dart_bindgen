@@ -485,3 +485,19 @@ D-05–D-15 is in [history/plan-s0-s6.md](history/plan-s0-s6.md).
 - **Why:** numbered names hide meaning where TypeScript tells overloads apart by an event or mode string: matter-js's `Events.on` was `on_1` to `on_23`, and code had to call `on_14` for `"collisionStart"`. `2.0.0` is the one release where `dart:js_interop` names may change; `package:js` output stays the js_facade_gen drop-in. On the 26 real packages 120 overloads take literal names (Leaflet 84, matter-js 18, phaser's bundled matter 16, pixi.js 2) and 9 fall back. Turned down: renaming in both outputs (breaks code ported from js_facade_gen and 1.x `package:js`); renumbering the remaining overloads (more churn for no gain); keying by type, enum or boolean (203, 0 and 3 groups on the 26 packages; type names as keys raise their own collision questions, left for later).
 - **Ref:** RS-32, [milestones/OVL.md](milestones/OVL.md), `src/engine/emitter/jsinterop/overloads.ts`, `src/engine/semantic/names.ts`, `def_files/synthetic/ovl/`
 
+### D-58: `--root-is-default`: the root's value is the default export
+- **Status:** Accepted
+- **Scope:** area: emitter
+- **Date:** 2026-12-20
+- **Decision:** **Refines HD-17.** With `--js-root R` (or a module's `export as namespace R`), the option `--root-is-default` (library API `rootIsDefault`) says the root's value is the module's default export itself: `export default X` binds `R`, and a namespace default's members bind `R.<member>`. Without the option every binding is as before (`R.default`). Both targets. The generator never guesses which convention a script build follows; hls.js and konva are generated with the option (`tools/realPackages.ts`).
+- **Why:** some script builds set the global to the module object (then `R.default` is right) and others to the default export (hls.js's `window.Hls` is the class), and the typings cannot tell them apart; a wrong guess compiles and fails at runtime (I-16, D-14). Turned down: detecting the convention from the typings' shape (unreliable), changing the default binding (breaks the libraries that follow the module-object convention).
+- **Ref:** I-16, [milestones/EXP.md](milestones/EXP.md), `src/engine/emitter/packagejs/routes.ts`, `def_files/synthetic/exports/exp/`
+
+### D-59: Exports resolve the way the checker resolves them
+- **Status:** Accepted
+- **Scope:** area: emitter
+- **Date:** 2026-12-20
+- **Decision:** **Refines HD-17 and HD-18.** (1) A name an explicit `export { … }` list re-exports is exported from the declaration that list names, over any `export *` it disagrees with; the Dart `hide` lists follow the export graph (I-17). (2) A public-name alias whose declaration has no runtime route binds the name its export list gives, not the declaration's local name (I-17: chart.js's `Chart._default` became `Chart.Interaction`; the same rule changed one ol and two three.js libraries). (3) A barrel whose only export is `export default X` or `export = X` of a rendered declaration is written and re-exports it under the declaration's Dart name (I-18). (4) `export = X` and `export default X` resolve `X` through the module's own bindings and then the globally visible declarations, as the checker does; export lists keep no global fallback (TypeScript's TS2661) (I-19).
+- **Why:** each was a library that compiled but did not bind what its runtime has, or wrote no entry at all (chart.js, konva, jQuery), shown by running Dart against the real builds in Chrome. Output that compiled with `1.1.1` changes only where it bound a name the runtime lacks, each file listed in the parity allow-list.
+- **Ref:** I-17, I-18, I-19, [milestones/EXP.md](milestones/EXP.md), `src/symbol/exports.ts`, `src/engine/emitter/packagejs/{index,routes,publicNames}.ts`
+

@@ -33,6 +33,12 @@ interface RealPackage {
   jsRoot?: string;
   /** A root for one output format only. */
   jsRootByTarget?: Partial<Record<OutputTarget, string>>;
+  /**
+   * The root's value is the package's default export itself (I-16): hls.js's
+   * `window.Hls` is the Hls class and konva's `window.Konva` the Konva object,
+   * so `export default X` binds the root, not `<root>.default`.
+   */
+  rootIsDefault?: boolean;
 }
 
 export const PACKAGES: RealPackage[] = [
@@ -48,14 +54,14 @@ export const PACKAGES: RealPackage[] = [
   // globals unless it has a root, and dart2js refuses a non-static interop class bound to the name of a native
   // one (`NATIVE_NAME_CONFLICT`). `dart:js_interop` output has no such rule, and a root changes it.
   { name: "monaco-editor", entries: ["monaco.d.ts"], jsRootByTarget: { "package:js": "monaco" } },
-  { name: "konva", entries: ["lib/index.d.ts"], jsRoot: "Konva" },
+  { name: "konva", entries: ["lib/index.d.ts"], jsRoot: "Konva", rootIsDefault: true },
   { name: "phaser", entries: ["types/phaser.d.ts"] },
   { name: "pdfjs-dist", entries: ["types/src/pdf.d.ts"], jsRoot: "pdfjsLib" },
   { name: "@types/lodash", entries: ["index.d.ts"] },
   { name: "rxjs", entries: ["dist/types/index.d.ts"], jsRoot: "rxjs" },
   { name: "dayjs", entries: ["index.d.ts"] },
   { name: "socket.io-client", entries: ["build/esm/index.d.ts"], jsRoot: "io" },
-  { name: "hls.js", entries: ["dist/hls.d.ts"], jsRoot: "Hls" },
+  { name: "hls.js", entries: ["dist/hls.d.ts"], jsRoot: "Hls", rootIsDefault: true },
   { name: "marked", entries: ["lib/marked.d.ts"], jsRoot: "marked" },
   { name: "highlight.js", entries: ["types/index.d.ts"], jsRoot: "hljs" },
   { name: "@types/jquery", entries: ["index.d.ts"] },
@@ -142,6 +148,7 @@ async function generate(modules: string, root: string, entry: RealPackage, targe
       outDir,
       target,
       ...(jsRoot ? { jsRoot } : {}),
+      ...(entry.rootIsDefault ? { rootIsDefault: true } : {}),
     }).transpile();
     result.libraries = report.files.size;
     for (const file of report.files.values()) {
