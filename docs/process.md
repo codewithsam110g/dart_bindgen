@@ -163,7 +163,7 @@ the amount of code it writes.
     && pnpm test:s5:fixture && pnpm test:dart && pnpm test:incremental && pnpm test:e2e && pnpm build
   ```
 
-  `test:dart` and `test:e2e` need a Dart SDK on `PATH` (the baseline is Dart 3.13). `pnpm test:stress` (the 1,744-file
+  `test:dart` and `test:e2e` need a Dart SDK on `PATH` (the baseline is Dart 3.13). `pnpm test:stress` (the 1,746-file
   corpus in both output targets, ~4 min), `pnpm test:parity` (the files and the CLI's output against the published `dart_bindgen@1.1.1`, ~2
   min) and `pnpm test:browser` (the `dart_bindgen` entry in headless Chrome, seconds) run once when a gate or
   milestone closes, not every round. CI (`.github/workflows/ci.yml`) runs `tsc`, `test`, `build`, `test:coverage`,
