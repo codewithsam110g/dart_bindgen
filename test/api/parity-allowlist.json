@@ -1,5 +1,5 @@
 {
-  "comment": "Files that differ from dart_bindgen@1.1.1, per target, with the decision that changed them (package:js: PJS-5, D-48; js_interop: I-08, D-50; OVL (RS-32), where a literal-keyed overload is named after its literal; and I-04, where a declaration written with an initializer instead of a type annotation keeps the checker's type). Read by test/api/parity.test.ts. Only output that did not compile with 1.1.1 may be listed for a PJS change (D-48 rule 11); an I-04 file is listed even where 1.1.1's output compiled, because D-48 rule 11 yields to D-10 there (I-04 brief, recorded by the planner at the merge). Every other file of every corpus, the conformance cases and the CLI lines equal 1.1.1's byte for byte.",
+  "comment": "Files that differ from dart_bindgen@1.1.1, per target, with the decision that changed them (package:js: PJS-5, D-48; js_interop: I-08, D-50; OVL (RS-32), where a literal-keyed overload is named after its literal; I-04, where a declaration written with an initializer instead of a type annotation keeps the checker's type; and I-20, where an interface merged with a class of one name is one Dart type — the i20 set is new with that change, so 1.1.1's output for it is the defect). Read by test/api/parity.test.ts. Only output that did not compile with 1.1.1 may be listed for a PJS change (D-48 rule 11); an I-04 file is listed even where 1.1.1's output compiled, because D-48 rule 11 yields to D-10 there (I-04 brief, recorded by the planner at the merge). Every other file of every corpus, the conformance cases and the CLI lines equal 1.1.1's byte for byte.",
   "package:js": [
     {
       "set": "pjs",
@@ -150,6 +150,16 @@
       "set": "ovl",
       "path": "overloads.dart",
       "cause": "D-48 rule 3 (pre-existing 2.0.0 behaviour, not OVL): 1.1.1's output for this fixture emits `covariant` parameters on the subclass's extension members, which Dart rejects as a syntactic error (INVALID_USE_OF_COVARIANT_IN_EXTENSION, verified under 3.13); the current output without `covariant` compiles. OVL changes no `package:js` output"
+    },
+    {
+      "set": "i20",
+      "path": "globals_a.dart",
+      "cause": "I-20: an interface merged with a class of one name is one Dart type; 1.1.1 wrote the halves apart (GlobalBox, GlobalBox_2)"
+    },
+    {
+      "set": "i20",
+      "path": "merge.dart",
+      "cause": "I-20: an interface merged with a class of one name is one Dart type; 1.1.1 wrote the halves apart (Box, Box_2, and Crate without the class half's value)"
     }
   ],
   "js_interop": [
@@ -262,6 +272,16 @@
       "set": "cli_the_verbose_linker_report",
       "path": "leaflet.dart",
       "cause": "OVL (RS-32): the leaflet corpus's literal-keyed overloads carry their literal names, as in the leaflet set"
+    },
+    {
+      "set": "i20",
+      "path": "globals_a.dart",
+      "cause": "I-20: an interface merged with a class of one name is one Dart type; 1.1.1 wrote the halves apart (GlobalBox, GlobalBox_2)"
+    },
+    {
+      "set": "i20",
+      "path": "merge.dart",
+      "cause": "I-20: an interface merged with a class of one name is one Dart type; 1.1.1 wrote the halves apart (Box, Box_2, and Crate without the class half's value)"
     }
   ]
 }

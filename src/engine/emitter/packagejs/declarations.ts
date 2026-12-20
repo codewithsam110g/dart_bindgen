@@ -34,6 +34,7 @@ import {
   NominalTypes,
   GENERATED_LIBRARY,
   isDynamicLike,
+  keepsBound,
   listElementOf,
   plainText,
   REST_ARITY,
@@ -950,6 +951,48 @@ function genericOverride(method: IRMethod, options: MemberOptions): IRMethod {
 
 const OBJECT_NULLABLE: IRType = { kind: TypeKind.Object, name: "Object", isNullable: true } as IRType;
 
+/**
+ * Dart matches an override's type-parameter bounds against the overridden
+ * method's: a bound the overridden method does not keep in Dart (a type
+ * parameter, an enum, the owner's own class) cannot be matched, and keeping
+ * the override's bound makes it an invalid override — dart2js: "Declared bound
+ * 'X' of type variable 'U' ... doesn't match the bound 'Object?' on overridden
+ * method". When the nearest overridden method's type parameter at a position
+ * keeps no bound, the override's bound at that position falls to a comment
+ * recording the TypeScript bound (D-09); an override that declares no bound is
+ * already valid and is not touched. An equal type-parameter count is the case
+ * this covers: a different count is `genericOverride`'s.
+ */
+function overrideBounds(
+  method: IRMethod,
+  options: MemberOptions,
+): { method: IRMethod; note: string } | undefined {
+  // A static is emitted top-level and a renamed member into the class's
+  // extension: neither overrides, so neither bound needs matching (D-48 rule 3).
+  if (method.isStatic || isRenamed(method)) return undefined;
+  const nearest = (options.inherited.get(jsName(method)) ?? []).find(
+    (ancestor) => ancestor.kind === "method",
+  );
+  if (!nearest) return undefined;
+  const parent = (nearest.member as IRMethod).typeParams;
+  if (parent.length !== method.typeParams.length) return undefined;
+  const ownContext = withTypeParams(options.context, method.typeParams);
+  const dropped: string[] = [];
+  const typeParams = method.typeParams.map((parameter, index) => {
+    if (!parameter.constraint || !keepsBound(parameter, ownContext)) return parameter;
+    if (keepsBound(parent[index], nearest.context)) return parameter;
+    dropped.push(
+      `${parameter.name} extends ${parameter.constraint.originalText ?? emitType(parameter.constraint, ownContext)}`,
+    );
+    return { ...parameter, constraint: undefined };
+  });
+  if (dropped.length === 0) return undefined;
+  return {
+    method: { ...method, typeParams },
+    note: `the overridden method's type parameter${dropped.length > 1 ? "s keep" : " keeps"} no Dart bound, so ${dropped.join(", ")} ${dropped.length > 1 ? "are" : "is"} left out: a Dart override's bound must match the overridden method's`,
+  };
+}
+
 function substituteTypeParameters(type: IRType, map: ReadonlyMap<string, IRType>): IRType {
   if (map.size === 0) return type;
   const clone = structuredClone(type);
@@ -991,6 +1034,12 @@ function emitMethod(method: IRMethod, sink: MemberSink, options: MemberOptions):
       ),
     );
     method = generic;
+  } else {
+    const bounded = overrideBounds(method, options);
+    if (bounded) {
+      sink.body.push(...commentLines("//", `${jsName(method)}: ${bounded.note}`, "  "));
+      method = bounded.method;
+    }
   }
   const context = withTypeParams(options.context, method.typeParams);
   const chosenReturn = chooseValueType(
