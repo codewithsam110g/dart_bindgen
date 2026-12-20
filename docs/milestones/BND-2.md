@@ -1,6 +1,6 @@
 # BND-2 brief: the other 23 libraries
 
-**Status:** Approved
+**Status:** Done (2026-12-20, bindings repository `c2fb61d`)
 **Implementer:** a fresh agent on Qwen4 35B-A3B (local, through OpenCode).
 **Branch:** none in this repository. The work happens in the bindings repository at
 `/Users/ssrk/Projects/dart_bindgen-bindings` (public on GitHub, `main` at `bc43ec0`); the planner commits and pushes.
@@ -46,5 +46,12 @@ None new in the bindings repository without a reason in the report.
 3. The list of numbered overload calls kept in runtime tests is in the report.
 
 ## Planner rulings
+
+**2026-12-20, review of the report (Qwen4).** Accepted: 10 libraries meet the bar (marked, dayjs, cesium, phaser, howler,
+d3, chart.js, rxjs, tone, pixi.js), each built twice byte-identically with a passing runtime test; 13 are reported with
+evidence, as the brief allowed. The runtime tests found four generator defects `dart analyze` and dart2js miss, now
+I-16 to I-19 (brief EXP); lodash's empty bindings are milestone L2. The three build-tool limits (licence quote style,
+exact prerelease versions, module and AMD builds in the runtime page) go to BND-3. CONTRIBUTING fixes and the three
+unit-test updates accepted. Committed and pushed by the planner.
 
 ## History
