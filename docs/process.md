@@ -163,8 +163,8 @@ the amount of code it writes.
     && pnpm test:s5:fixture && pnpm test:dart && pnpm test:incremental && pnpm test:e2e && pnpm build
   ```
 
-  `test:dart` and `test:e2e` need a Dart SDK on `PATH` (the baseline is Dart 3.13). `pnpm test:stress` (1,729-file
-  corpus, ~2 min), `pnpm test:parity` (the files and the CLI's output against the published `dart_bindgen@1.1.1`, ~2
+  `test:dart` and `test:e2e` need a Dart SDK on `PATH` (the baseline is Dart 3.13). `pnpm test:stress` (the 1,744-file
+  corpus in both output targets, ~4 min), `pnpm test:parity` (the files and the CLI's output against the published `dart_bindgen@1.1.1`, ~2
   min) and `pnpm test:browser` (the `dart_bindgen` entry in headless Chrome, seconds) run once when a gate or
   milestone closes, not every round. CI (`.github/workflows/ci.yml`) runs `tsc`, `test`, `build`, `test:coverage`,
   `test:incremental`, `test:parity`, `test:dart`, `test:e2e` and, in its own job on the Ubuntu runner (Chrome is
@@ -173,23 +173,29 @@ the amount of code it writes.
   and its run in a context without Node globals, memory-equals-disk, and building, packing and using the package
   (`npm pack` must be on `PATH`).
 - **Current gate counts** (re-measured at every milestone close; drift is a finding — `CA-21`; last measured
-  2026-12-20, `2.0.0` `I-09` merge; the stress notes by code are from `API-1`): suite 1,088 passed /
-  134 skipped (`test/cli.test.ts` bundles the CLI into the git-ignored `output/` and spawns it, ~1 s; the skips are the
+  2026-12-20, `2.0.0` `I-09` merge; the stress figures re-measured by `STR` the same day): suite 1,088 passed /
+  135 skipped (`test/cli.test.ts` bundles the CLI into the git-ignored `output/` and spawns it, ~1 s; the skips are the
   opt-in tiers run by their own commands: Dart gate 37 [16 package:js + 21 js_interop incl. dart2wasm & Wasm runtime
-  probe], e2e 6 [3 per target], S2 2, S3 2, stress 1, parity 83, browser 2 [the Chrome run, and the check that Chrome exists where CI asks for it], the three.js watch sequence 1; the unreadable-file test also skips
+  probe], e2e 6 [3 per target], S2 2, S3 2, stress 2, parity 83, browser 2 [the Chrome run, and the check that Chrome exists where CI asks for it], the three.js watch sequence 1; the unreadable-file test also skips
   when run as root); e2e 6/6; incremental 25/25; S2 2/2; S3 2/2; S4 54/54; S5 fixture 3/3; Dart gate 37/37; conformance
   67/90 parity + 16 improved + 2 differ + 5 out of scope; h3 golden 63/63; stress
-  1,729/1,729 files (one run each; 728 empty outputs, barrels and comment-only files; 0 `EMIT_ERROR`, and 2,162 backend
-  notes, which `transpileFromString` now returns in `errors` and the tier counts by code instead of failing on:
-  `AUGMENTATION_MEMBER_UNSUPPORTED` 1,241, `HERITAGE_DROPPED` 862, `CONSTRUCT_SIGNATURE_UNSUPPORTED` 46, `NATIVE_NAME_CONFLICT` 7,
-  `CONSTRUCTOR_TYPE_PARAMETER_DEGRADED` 3, `AMBIENT_MODULE_UNROOTED` 2, `PUBLIC_NAME_UNAVAILABLE` 1); parity 83/83
+  1,744/1,744 files in each target (one run per file per target; 728 empty outputs per target, barrels and
+  comment-only files; 0 `EMIT_ERROR` in either; backend notes, which `transpileFromString` returns in `errors` and the
+  tier counts by code instead of failing on — `package:js` 2,275: `AUGMENTATION_MEMBER_UNSUPPORTED` 1,241,
+  `HERITAGE_DROPPED` 866, `BOUND_WIDENED` 76, `CONSTRUCT_SIGNATURE_UNSUPPORTED` 46, `HERITAGE_KIND_CONFLICT` 11,
+  `NATIVE_NAME_CONFLICT` 10, `HERITAGE_MEMBER_CONFLICT` 9, `HERITAGE_CYCLE` 5, `CONSTRUCTOR_TYPE_PARAMETER_DEGRADED` 3,
+  `AMBIENT_MODULE_UNROOTED` 2, `HERITAGE_GENERIC_CONFLICT` 2, `HERITAGE_DUPLICATE` 1, `HERITAGE_SHAPE_DROPPED` 1,
+  `MEMBER_KIND_CONFLICT` 1, `PUBLIC_NAME_UNAVAILABLE` 1; `js_interop` 3,132: `AUGMENTATION_MEMBER_UNSUPPORTED` 2,300,
+  `HERITAGE_DROPPED` 774, `CONSTRUCT_SIGNATURE_UNSUPPORTED` 46, `HERITAGE_CYCLE` 3,
+  `CONSTRUCTOR_TYPE_PARAMETER_DEGRADED` 3, `AMBIENT_MODULE_UNROOTED` 2, `HERITAGE_GENERIC_CONFLICT` 2,
+  `HERITAGE_OVERLAP` 1, `PUBLIC_NAME_UNAVAILABLE` 1); parity 83/83
   (30 fixture sets × 2 targets, the 90 conformance inputs × 2 targets, 19 CLI command lines byte-identical in stdout,
   stderr, exit code and files, one of them depending on the working directory's type roots); browser 1/1 (h3, Leaflet and Leaflet with geojson linked, both targets, 82–161 ms each). The
   protected S3 input floor is 2,530 declarations. Coverage (v8, `output/coverage/`) ~93 % lines (93.4 %), 83 % branches, no threshold.
 - **Test tiers:** `simple` (sanity) · `smoke` (3 files, byte-exact snapshots) · `conformance` (90 js_facade_gen cases +
   the h3 golden, default suite) · `test:s2` (link corpus) · `test:s3` (declaration-fidelity census) · `test:s4`
   (semantic contract + backend behaviour) · `test:s5:fixture` (multi-file golden) · `test:dart` (analyzer + dart2js; its text-legality tests run in a second Dart package with its own `HOME`, see `def_files/synthetic/text/README.md`) ·
-  `test:stress` (fails on throws, returned errors that are not a backend note, `EMIT_ERROR` and `// ERROR emitting` markers) · `test:e2e` (dart2js programs
+  `test:stress` (every file in both targets, `package:js` and `dart:js_interop`; fails on throws, returned errors that are not a backend note, `EMIT_ERROR` and `// ERROR emitting` markers) · `test:e2e` (dart2js programs
   against the real npm packages) · `test:incremental` (watch output equals a cold build after every scripted edit) ·
   the **public-API tiers** in `test/api/` (D-40): `core` (the `dart_bindgen` entry typechecks with no Node types, bundles for
   the browser with no alias or shim, uses no Node global or built-in, and runs in a context without Node globals),
