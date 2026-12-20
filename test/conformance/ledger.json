@@ -9,6 +9,14 @@
       "status": "parity",
       "prelude": "interface A {}"
     },
+    "1.9": {
+      "status": "improved",
+      "note": "A const initializer takes the type the checker gives it (`num` for `1 + 2`, I-04); js_facade_gen left the variable untyped."
+    },
+    "1.9#2": {
+      "status": "improved",
+      "note": "The initializers take the types the checker gives them (`num` for `1` and `2`, I-04); js_facade_gen left the variables untyped."
+    },
     "2.2": {
       "status": "parity",
       "prelude": "declare class Y {}"
@@ -74,6 +82,10 @@
       "status": "improved",
       "note": "f keeps its type parameter K; keyof/indexed access degrade to the named typedefs KeyOfA/IndexedAK instead of inline dynamic comments (E-16)."
     },
+    "6.2": {
+      "status": "improved",
+      "note": "Parameters with defaults take the type the checker gives them (`num`, I-04); js_facade_gen left them untyped."
+    },
     "6.5": {
       "status": "parity",
       "prelude": "interface A {}\ninterface B {}\ninterface C {}"
@@ -120,7 +132,7 @@
     },
     "12.1": {
       "status": "improved",
-      "note": "The destructured parameter has a TypeScript default, so it is optional ([dynamic p_d]); js_facade_gen made it required Object."
+      "note": "The destructured parameter has a TypeScript default, so it is optional; its anonymous object type degrades to a named typedef instead of bare dynamic (I-04, D-10); js_facade_gen made it required Object."
     }
   }
 }

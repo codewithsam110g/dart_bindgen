@@ -36,6 +36,12 @@ All notable changes to this project will be documented in this file.
   `HERITAGE_CYCLE`, `BOUND_WIDENED` and others, D-48, D-49), and a member whose
   Dart type differs from its TypeScript declaration says so in a doc comment.
   Output that compiled with `1.1.1` is unchanged.
+- A declaration written with an initializer instead of a type annotation keeps
+  its type (I-04, D-53). `readonly canBundle = true;` and `declare const
+  LIMIT = 10;` used to come out as a bare `dynamic` (`package:js`) or `JSAny?`
+  (`dart:js_interop`); they now get the type TypeScript gives them: `bool`,
+  `String`, `num`, or for an enum member its enum. This changes output for such
+  declarations, including three.js's `readonly isArcCurve = true`-style flags.
 - The resolution report (`-l`, and `resolution.unresolved` in the library API)
   lists a reference only when TypeScript could not resolve it to a declaration
   file (I-10). A relative `/// <reference types>` that resolves (phaser's

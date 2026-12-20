@@ -445,3 +445,11 @@ D-05–D-15 is in [history/plan-s0-s6.md](history/plan-s0-s6.md).
 - **Why:** a release asset cannot change after it is published and is attested by the run that built it, so the site carries no binaries and its deploys do not grow with every package version; a published generator lets anyone reproduce a package with a plain npm install. Turned down: archives served by the site (binary churn in the site repository); building from a generator commit (not reproducible with a plain install). Still to verify, in BND-1: `dart pub` downloading an archive from another host than the index (pub.dev itself serves archives from separate storage).
 - **Ref:** D-46, D-47, [milestones/BND-1.md](milestones/BND-1.md)
 
+### D-53: A declaration without an annotation takes the checker's type
+- **Status:** Accepted
+- **Scope:** area: pipeline
+- **Date:** 2026-12-20
+- **Decision:** A property, variable or parameter written with an initializer instead of a type annotation (`readonly canBundle = true;`, `declare const LIMIT = 10;`, `readonly kind = Kind.A;`) takes the type the TypeScript checker gives it, lowered as a written type would be: a literal keeps its kind, a widened primitive its base type, an enum member becomes its enum. The initializer expression is never read (D-08). A checker type with no Dart form degrades to a named typedef with the reason `Inferred` (D-09, D-10). Output that compiled at `1.1.1` changes where it held such a bare `dynamic`: D-10 overrides D-48 rule 11 for this case, and every changed file is in the parity allow-list with the cause `I-04 (D-10)`; the allow-list now also covers the conformance cases and the CLI lines.
+- **Why:** the bare `dynamic` (and `JSAny?` in `dart:js_interop` output) was a D-10 violation in both outputs and caused real errors (pixi.js's `canBundle` against supertypes that declare `boolean`, I-04). The checker answers cheaply, as it does for `typeof x` (`T-14`). Turned down: reading literal initializers from the syntax (D-08; it misses enum members and TypeScript's widening rules).
+- **Ref:** I-04, [milestones/I-04.md](milestones/I-04.md), `src/engine/parser/type/inferred.ts`, `test/decl/inferred-types.test.ts`, `def_files/synthetic/i04/`
+

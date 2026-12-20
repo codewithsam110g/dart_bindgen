@@ -156,46 +156,67 @@ function collectReferenceTarget(node: ReferenceLikeNode): CollectedReference {
 
     if (!symbol) return { reference: syntaxReference(node) };
 
-    const declarations = symbol.getDeclarations();
-    if (
-      declarations.length > 0 &&
-      declarations.every((declaration) =>
-        isStdlibFile(declaration.getSourceFile().getFilePath()),
-      )
-    ) {
-      const host = hostIdentityOf(symbol, declarations);
-      return host ? { host } : {};
-    }
-
-    const nonStdlibDeclarations = declarations.filter(
-      (declaration) =>
-        !isStdlibFile(declaration.getSourceFile().getFilePath()),
-    );
-    const primaryDeclarations = nonStdlibDeclarations.filter(
-      (declaration) => !isExternalModuleAugmentation(declaration),
-    );
-    const targetDeclarations =
-      primaryDeclarations.length > 0
-        ? primaryDeclarations
-        : nonStdlibDeclarations;
-
-    const candidates = [
-      ...new Set(
-        targetDeclarations
-          .map((declaration) => declarationFQN(declaration, symbol!.getName()))
-          .filter((fqn): fqn is string => fqn !== null),
-      ),
-    ].sort();
-
-    return {
-      reference:
-        candidates.length > 0
-          ? { writtenName, lookup: { kind: "checker", candidates } }
-          : syntaxReference(node),
-    };
+    return referenceOfSymbol(symbol, writtenName, () => syntaxReference(node));
   } catch (error) {
     return { reference: syntaxReference(node, error) };
   }
+}
+
+/**
+ * Resolves a reference from a symbol the checker already resolved: an alias is
+ * unwrapped, a symbol declared only by host libraries becomes a host identity,
+ * and otherwise the declaring FQNs become linkable candidates. Shared by the
+ * written-name path (`collectReferenceTarget`) and the checker-type path
+ * (`parseInferredType`, an enum member's initializer), so the two cannot drift.
+ */
+export function referenceOfSymbol(
+  symbol: ts.Symbol,
+  writtenName: string,
+  syntaxFallback: () => IRReferenceTarget,
+): CollectedReference {
+  let current = symbol;
+  if (current.isAlias()) {
+    const aliased = current.getAliasedSymbol();
+    if (aliased) current = aliased;
+  }
+
+  const declarations = current.getDeclarations();
+  if (
+    declarations.length > 0 &&
+    declarations.every((declaration) =>
+      isStdlibFile(declaration.getSourceFile().getFilePath()),
+    )
+  ) {
+    const host = hostIdentityOf(current, declarations);
+    return host ? { host } : {};
+  }
+
+  const nonStdlibDeclarations = declarations.filter(
+    (declaration) =>
+      !isStdlibFile(declaration.getSourceFile().getFilePath()),
+  );
+  const primaryDeclarations = nonStdlibDeclarations.filter(
+    (declaration) => !isExternalModuleAugmentation(declaration),
+  );
+  const targetDeclarations =
+    primaryDeclarations.length > 0
+      ? primaryDeclarations
+      : nonStdlibDeclarations;
+
+  const candidates = [
+    ...new Set(
+      targetDeclarations
+        .map((declaration) => declarationFQN(declaration, current.getName()))
+        .filter((fqn): fqn is string => fqn !== null),
+    ),
+  ].sort();
+
+  return {
+    reference:
+      candidates.length > 0
+        ? { writtenName, lookup: { kind: "checker", candidates } }
+        : syntaxFallback(),
+  };
 }
 
 export function handleTypeReferences(

@@ -8,6 +8,7 @@ import {
 import { ParseContext } from "./context";
 import { nodeMetadata, visibilityOf } from "./metadata";
 import { parseType } from "@typeParser/type";
+import { parseDeclaredType } from "@typeParser/inferred";
 
 interface SignatureNode extends ts.Node {
   getParameters(): ts.ParameterDeclaration[];
@@ -83,7 +84,8 @@ export function parseParameter(
     ...nodeMetadata(parameter),
     ...(jsDoc ? { jsDoc } : {}),
     name: parameter.getName(),
-    type: parseType(parameter.getTypeNode(), depth + 1, context),
+    // An initializer instead of an annotation: the checker's type (I-04).
+    type: parseDeclaredType(parameter, depth + 1, context),
     isOptional: parameter.isOptional(),
     isRest: parameter.isRestParameter(),
     ...(bindingPattern ? { bindingPattern } : {}),

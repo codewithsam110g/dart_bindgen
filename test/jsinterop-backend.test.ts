@@ -259,14 +259,17 @@ describe("shapes from real packages (D-34)", () => {
   });
 
   test("a read-only member whose supertypes have setters declares a setter of its own type", async () => {
+    // The supertype's setter is of another type than the getter's: `readonly size = 4`
+    // keeps the checker's `num` (I-04), and a supertype whose setter already takes
+    // `num` needs no partner — the realworld fixture and the gate cover that shape.
     const dart = await jsInterop(
-      "export interface Element { size: number; name: string }\nexport declare class Sprite implements Element { readonly size = 4; get name(): string; }\n",
+      "export interface Element { size: number | string; name: string }\nexport declare class Sprite implements Element { readonly size = 4; get name(): string; }\n",
     );
     expect(dart).toContain(
       [
         "  // size: read-only here, but its supertypes have setters; declared with this getter's type",
-        "  external JSAny? get size;",
-        "  external set size(JSAny? value);",
+        "  external num get size;",
+        "  external set size(num value);",
       ].join("\n"),
     );
     // One inherited setter of the getter's own type needs nothing.

@@ -147,7 +147,15 @@ describe.skipIf(!ENABLED)("generated files equal 1.1.1's", () => {
         if (old.status !== outcome.status || d42(old.stdout) !== outcome.stdout) differing.push(item.id);
       }
       expect(cases.length).toBeGreaterThanOrEqual(90);
-      expect(differing).toEqual([]);
+      // The same allow-list as the fixture sets: a case whose output a decision
+      // changed is listed under its cause, and an entry whose case no longer
+      // differs fails too (I-04 changed the cases a declaration's initializer
+      // types, which 1.1.1 left `dynamic`).
+      const allowed = allowedDifferences(target)
+        .filter((entry) => entry.set === "conformance")
+        .map((entry) => entry.path)
+        .sort();
+      expect(differing.sort()).toEqual(allowed);
     }, 600_000);
   });
 });
@@ -245,7 +253,20 @@ describe.skipIf(!ENABLED)("the CLI prints and writes what 1.1.1 does", () => {
       stdout: normalize(old.stdout, outOld),
       stderr: normalize(old.stderr, outOld),
     });
-    if (writes) expect(tree(outNew)).toEqual(mapped(tree(outOld)));
+    if (writes) {
+      // The same allow-list as the fixture sets and the conformance inputs: a
+      // written file a decision changed is listed under its cause (I-04 typed
+      // three's constants, which `a js root`'s input reaches), and an entry
+      // whose file no longer differs fails too.
+      const target = given.includes("--target")
+        ? (given[given.indexOf("--target") + 1] as OutputTarget)
+        : "package:js";
+      const allowed = allowedDifferences(target)
+        .filter((entry) => entry.set === `cli_${slug}`)
+        .map((entry) => entry.path)
+        .sort();
+      expect(differingPaths(tree(outNew), mapped(tree(outOld)))).toEqual(allowed);
+    }
   }, 300_000);
 
   /**

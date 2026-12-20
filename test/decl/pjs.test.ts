@@ -229,11 +229,27 @@ describe("rule 9: members a supertype requires", () => {
     const { text } = await generate(
       [
         "export interface I { readonly canBundle: boolean }",
+        // No annotation and no initializer: the member stays `any`, so the
+        // restatement is still needed. An initializer gives the member the
+        // checker's type (I-04), which the next test pins.
+        "export declare class V { readonly canBundle; }",
+        "export declare class R extends V implements I {}",
+      ].join("\n"),
+    );
+    expect(declarationOf(text, /class V /)).toContain("external dynamic get canBundle;");
+    expect(declarationOf(text, /class R /)).toContain("external bool get canBundle;");
+  });
+
+  test("a member the checker types is not restated: its own type satisfies the supertype (I-04)", async () => {
+    const { text } = await generate(
+      [
+        "export interface I { readonly canBundle: boolean }",
         "export declare class V { readonly canBundle = true }",
         "export declare class R extends V implements I {}",
       ].join("\n"),
     );
-    expect(declarationOf(text, /class R /)).toContain("external bool get canBundle;");
+    expect(declarationOf(text, /class V /)).toContain("external bool get canBundle;");
+    expect(declarationOf(text, /class R /)).not.toContain("canBundle");
   });
 
   test("a getter below its inherited setter's type gets a partner setter of the getter's type", async () => {
