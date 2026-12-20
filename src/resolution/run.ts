@@ -57,6 +57,29 @@ function toForwardSlash(p: string): string {
 }
 
 /**
+ * Resolution lookups the compiler exposes at runtime but omits from its
+ * public typings; they answer with the program's own resolution results: what
+ * a module specifier or a reference directive resolved to, however it is
+ * spelled. Reading them instead of re-deriving file names is what makes a
+ * reference count as unresolved only when the compiler itself could not
+ * resolve it (I-10).
+ */
+interface CompilerResolutionResults extends ts.ts.Program {
+  getResolvedModuleFromModuleSpecifier(
+    specifier: ts.ts.StringLiteralLike,
+    sourceFile: ts.ts.SourceFile,
+  ): { resolvedModule?: { resolvedFileName: string } } | undefined;
+  getSourceFileFromReference(
+    sourceFile: ts.ts.SourceFile,
+    reference: ts.ts.FileReference,
+  ): ts.ts.SourceFile | undefined;
+  getResolvedTypeReferenceDirectiveFromTypeReferenceDirective(
+    reference: ts.ts.FileReference,
+    sourceFile: ts.ts.SourceFile,
+  ): { resolvedTypeReferenceDirective?: { resolvedFileName?: string } } | undefined;
+}
+
+/**
  * Module resolution state for exactly one analysis run: the project, the
  * categorized file maps and the fallback records the resolution host emits.
  * Constructed per call and discarded with it.
@@ -178,22 +201,7 @@ export class ResolutionRun {
    * resolution. Returns whether anything was removed.
    */
   private pruneUnreachable(inputs: readonly ts.SourceFile[]): boolean {
-    // Resolution lookups the compiler exposes at runtime but omits from its
-    // public typings; they answer with the program's own resolution results.
-    const program = this.project.getProgram().compilerObject as ts.ts.Program & {
-      getResolvedModuleFromModuleSpecifier(
-        specifier: ts.ts.StringLiteralLike,
-        sourceFile: ts.ts.SourceFile,
-      ): { resolvedModule?: { resolvedFileName: string } } | undefined;
-      getSourceFileFromReference(
-        sourceFile: ts.ts.SourceFile,
-        reference: ts.ts.FileReference,
-      ): ts.ts.SourceFile | undefined;
-      getResolvedTypeReferenceDirectiveFromTypeReferenceDirective(
-        reference: ts.ts.FileReference,
-        sourceFile: ts.ts.SourceFile,
-      ): { resolvedTypeReferenceDirective?: { resolvedFileName?: string } } | undefined;
-    };
+    const program = this.project.getProgram().compilerObject as CompilerResolutionResults;
     const reachable = new Set<string>();
     const queue = inputs.map((input) => String(input.getFilePath()));
     while (queue.length > 0) {
@@ -313,22 +321,18 @@ export class ResolutionRun {
   private readonly issueCache = new Map<string, ModuleResolutionIssue[]>();
 
   /**
-   * Scan source files for unresolved references. Files in `reuse` (unchanged
-   * since the last scan, in a watch session) keep their cached issues.
+   * Scan source files for unresolved references. A reference is unresolved
+   * only when the compiler itself could not resolve it: the two directive
+   * kinds are answered by the program's own resolution results, which know
+   * every specifier form (extensionless targets, directory indexes, `.js`
+   * specifiers) without re-deriving file names here, and every module
+   * reference is resolved by the compiler's module resolution and counts as
+   * resolved only when its file is part of the compilation. Files in
+   * `reuse` (unchanged since the last scan, in a watch session) keep their
+   * cached issues.
    */
   private detectUnresolvedDeps(reuse?: ReadonlySet<string>): ModuleResolutionIssue[] {
-    const allResolvedPaths = new Set([
-      ...this.inputFiles.keys(),
-      ...this.packageDepFiles.keys(),
-      ...this.stdlibFiles.keys(),
-    ]);
-
-    // Only package paths can satisfy a `/// <reference types>`; computed once
-    // and only when a file has such a directive (it was an O(files × refs)
-    // scan over every resolved path, 270 ms on three.js).
-    let packagePaths: string[] | undefined;
-    const resolvedPackagePaths = () =>
-      (packagePaths ??= [...allResolvedPaths].filter((path) => path.includes("node_modules/")));
+    const program = this.project.getProgram().compilerObject as CompilerResolutionResults;
     const unresolvedRefs: ModuleResolutionIssue[] = [];
     const ambiguities = new Map(
       this.moduleFallbackAmbiguities.map((item) => [
@@ -336,79 +340,114 @@ export class ResolutionRun {
         item.candidates,
       ]),
     );
+    // Only the run's files are scanned: the standard-library files the
+    // program holds are not in the project and carry no run references.
+    const projectFiles = new Set(
+      this.project.getSourceFiles().map((file) => toForwardSlash(file.getFilePath())),
+    );
+    // A module specifier counts as resolved only when the compiler's module
+    // resolution found a file that is part of the compilation: a package
+    // whose typings are an ambient `declare module` resolves, while a
+    // specifier resolving to a file outside the compilation — a `.js` shader
+    // module under a declaration-only program, for one — stays reported.
+    const compilation = new Set(
+      program.getSourceFiles().map((file) => toForwardSlash(file.fileName)),
+    );
+    const resolvedIntoCompilation = (
+      specifier: ts.ts.StringLiteralLike,
+      file: ts.ts.SourceFile,
+    ): boolean => {
+      const resolved = program.getResolvedModuleFromModuleSpecifier(specifier, file)
+        ?.resolvedModule?.resolvedFileName;
+      return resolved !== undefined && compilation.has(toForwardSlash(resolved));
+    };
 
-    for (const sf of this.project.getSourceFiles()) {
-      const cacheKey = toForwardSlash(sf.getFilePath());
+    for (const sourceFile of program.getSourceFiles()) {
+      const cacheKey = toForwardSlash(sourceFile.fileName);
+      if (!projectFiles.has(cacheKey)) continue;
       const cached = reuse?.has(cacheKey) ? this.issueCache.get(cacheKey) : undefined;
       if (cached) {
         unresolvedRefs.push(...cached);
         continue;
       }
       const firstIssue = unresolvedRefs.length;
-      for (const ref of sf.getPathReferenceDirectives()) {
-        const refText = ref.getFileName();
-        const resolvedPath = toForwardSlash(
-          resolve(dirname(String(sf.getFilePath())), refText),
-        );
-        if (
-          !allResolvedPaths.has(resolvedPath) &&
-          !allResolvedPaths.has(resolvedPath.replace(/\.ts$/, ".d.ts"))
-        ) {
+      // A module reference is reported only when the compiler did not resolve
+      // it into a file that is part of the compilation.
+      const reportUnresolved = (specifier: ts.ts.StringLiteralLike, kind: "import" | "export") => {
+        if (resolvedIntoCompilation(specifier, sourceFile)) return;
+        const candidates = ambiguities.get(`${cacheKey}\u0000${specifier.text}`);
+        unresolvedRefs.push({
+          file: cacheKey,
+          specifier: specifier.text,
+          kind,
+          reason: candidates ? "ambiguousExplicitInput" : "notFound",
+          candidates,
+        });
+      };
+      for (const reference of sourceFile.referencedFiles) {
+        if (!program.getSourceFileFromReference(sourceFile, reference)) {
           unresolvedRefs.push({
-            file: sf.getFilePath(),
-            specifier: refText,
+            file: cacheKey,
+            specifier: reference.fileName,
             kind: "path",
             reason: "notFound",
           });
         }
       }
 
-      for (const ref of sf.getTypeReferenceDirectives()) {
-        const refText = ref.getFileName();
-        const isResolved = resolvedPackagePaths().some(
-          (p) =>
-            p.includes(`@types/${refText}`) ||
-            p.includes(`node_modules/${refText}`),
-        );
-        if (!isResolved) {
+      for (const reference of sourceFile.typeReferenceDirectives) {
+        const resolved = program
+          .getResolvedTypeReferenceDirectiveFromTypeReferenceDirective(reference, sourceFile)
+          ?.resolvedTypeReferenceDirective;
+        if (!resolved?.resolvedFileName) {
           unresolvedRefs.push({
-            file: sf.getFilePath(),
-            specifier: refText,
+            file: cacheKey,
+            specifier: reference.fileName,
             kind: "types",
             reason: "notFound",
           });
         }
       }
 
-      for (const importDecl of sf.getImportDeclarations()) {
-        const moduleSpecifier = importDecl.getModuleSpecifierValue();
-        if (!importDecl.getModuleSpecifierSourceFile()) {
-          const file = toForwardSlash(sf.getFilePath());
-          const candidates = ambiguities.get(`${file}\u0000${moduleSpecifier}`);
-          unresolvedRefs.push({
-            file,
-            specifier: moduleSpecifier,
-            kind: "import",
-            reason: candidates ? "ambiguousExplicitInput" : "notFound",
-            candidates,
-          });
+      // Import and export declarations: the top-level statements, the forms
+      // the report has always covered, judged by the compiler's module
+      // resolution (above).
+      for (const statement of sourceFile.statements) {
+        if (
+          ts.ts.isImportDeclaration(statement) &&
+          ts.ts.isStringLiteralLike(statement.moduleSpecifier)
+        ) {
+          reportUnresolved(statement.moduleSpecifier, "import");
+        } else if (
+          ts.ts.isExportDeclaration(statement) &&
+          statement.moduleSpecifier &&
+          ts.ts.isStringLiteralLike(statement.moduleSpecifier)
+        ) {
+          reportUnresolved(statement.moduleSpecifier, "export");
         }
       }
-
-      for (const exportDecl of sf.getExportDeclarations()) {
-        const moduleSpecifier = exportDecl.getModuleSpecifierValue();
-        if (moduleSpecifier && !exportDecl.getModuleSpecifierSourceFile()) {
-          const file = toForwardSlash(sf.getFilePath());
-          const candidates = ambiguities.get(`${file}\u0000${moduleSpecifier}`);
-          unresolvedRefs.push({
-            file,
-            specifier: moduleSpecifier,
-            kind: "export",
-            reason: candidates ? "ambiguousExplicitInput" : "notFound",
-            candidates,
-          });
+      // `import x = require(…)` and `import("…")` type nodes sit wherever a
+      // declaration does: a module block holds an `import =`, and an
+      // `import("…")` type sits in type positions, so the walk covers the
+      // whole file for these two forms.
+      const visit = (node: ts.ts.Node) => {
+        if (
+          ts.ts.isImportEqualsDeclaration(node) &&
+          ts.ts.isExternalModuleReference(node.moduleReference) &&
+          ts.ts.isStringLiteralLike(node.moduleReference.expression)
+        ) {
+          reportUnresolved(node.moduleReference.expression, "import");
+        } else if (
+          ts.ts.isImportTypeNode(node) &&
+          ts.ts.isLiteralTypeNode(node.argument) &&
+          ts.ts.isStringLiteralLike(node.argument.literal)
+        ) {
+          // The argument of `import("…")` is a literal type wrapping the string.
+          reportUnresolved(node.argument.literal, "import");
         }
-      }
+        ts.ts.forEachChild(node, visit);
+      };
+      ts.ts.forEachChild(sourceFile, visit);
       this.issueCache.set(cacheKey, unresolvedRefs.slice(firstIssue));
     }
 

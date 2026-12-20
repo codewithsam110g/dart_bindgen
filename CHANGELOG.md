@@ -36,6 +36,12 @@ All notable changes to this project will be documented in this file.
   `HERITAGE_CYCLE`, `BOUND_WIDENED` and others, D-48, D-49), and a member whose
   Dart type differs from its TypeScript declaration says so in a doc comment.
   Output that compiled with `1.1.1` is unchanged.
+- The resolution report (`-l`, and `resolution.unresolved` in the library API)
+  lists a reference only when TypeScript could not resolve it to a declaration
+  file (I-10). A relative `/// <reference types>` that resolves (phaser's
+  `./matter`) and a package whose typings are an ambient `declare module`
+  (maplibre-gl's `gl-matrix`) are no longer reported; `import("…")` types and
+  `import x = require("…")` are now checked too. Generated output is unchanged.
 - A declaration file reached through a symlink (a pnpm `node_modules`, `/tmp`
   on macOS, a linked workspace package) is read once (I-09, D-51). Before, it
   could be read twice, doubling every member of its interfaces (`setSize`
