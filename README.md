@@ -22,6 +22,43 @@ dart_bindgen -d "types/**/*.d.ts" -o ./generated --target package:js
 
 ---
 
+## Upgrading to 2.0.0
+
+`2.0.0` changes the default output and some generated names. If you use
+`package:js` bindings, add `--target package:js`. If you use `dart:js_interop`
+bindings, regenerate them and update the calls listed below.
+
+- **The default output is `dart:js_interop`.** Without `--target`, the CLI and
+  `generate()` write `dart:js_interop` and `package:web` bindings. Pass
+  `--target package:js` (or `target: "package:js"`) for js_facade_gen-style
+  output.
+- **Generated names say `dart_bindgen`.** The shared support library is
+  `dart_bindgen_support.dart` (was `dartify_support.dart`). Regenerate into a
+  clean folder, or delete the old file.
+- **Overloads told apart by a string literal are named after it** in
+  `dart:js_interop` output: matter-js's `Events.on(object, "collisionStart",
+  callback)` is `on_collisionStart`, not `on_14`. Other overloads keep their
+  numbers, and `package:js` output keeps numbered names.
+- **Members that were `dynamic` or `JSAny?` are typed.** A member written with a
+  value instead of a type (`readonly canBundle = true;`) gets `bool`, `String`,
+  `num` or its enum.
+- **More of each library is reachable.** An interface and a class of the same
+  name are one type (pixi.js's `Container`), entry libraries export what their
+  typings re-export (chart.js's `Chart`), and konva's and jQuery's entry
+  libraries are written. Casts between `Container` and `Container_2`, or imports
+  of a deeper library to reach a class, can go.
+- **Packages behind a symlink are read once** (pnpm, `/tmp` on macOS). Their
+  dependency libraries no longer land under `private/...`, so imports of those
+  paths change.
+- **`package:js` output compiles** on all 26 tested packages (9 in `1.1.1`).
+  Where Dart leaves no other way, it leaves out a supertype or widens a type
+  argument, with a comment and a named diagnostic.
+- **New:** a typed library API (`dart_bindgen` and `dart_bindgen/node`),
+  `--root-is-default` for libraries whose global is their default export
+  (hls.js, konva), and the test suite runs on Windows.
+
+[CHANGELOG.md](CHANGELOG.md) lists every change.
+
 ## Two output targets, one compiler
 
 Both targets share symbol generation, semantic linking, declaration merging, and
