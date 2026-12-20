@@ -48,6 +48,11 @@ All notable changes to this project will be documented in this file.
   `./matter`) and a package whose typings are an ambient `declare module`
   (maplibre-gl's `gl-matrix`) are no longer reported; `import("…")` types and
   `import x = require("…")` are now checked too. Generated output is unchanged.
+- In watch mode, a dependency deleted during the session (reached through any
+  reference form, including `/// <reference types>`) leaves the output instead
+  of staying behind as a stale library, and the resolution report matches a
+  cold build (I-11, D-16). This affected inputs under a symlinked folder, such
+  as macOS's temporary folder.
 - A declaration file reached through a symlink (a pnpm `node_modules`, `/tmp`
   on macOS, a linked workspace package) is read once (I-09, D-51). Before, it
   could be read twice, doubling every member of its interfaces (`setSize`
