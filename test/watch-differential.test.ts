@@ -1,6 +1,6 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join, resolve } from "path";
+import { dirname, join, resolve } from "path";
 import { afterAll, describe, expect, test } from "vitest";
 import { Transpiler } from "../src/transpiler";
 import { WatchBuild, WatchSession } from "../src/watch";
@@ -276,6 +276,7 @@ describe("watch mode equals a cold compilation after every edit", () => {
     label: string,
     jsRoot?: string,
     target?: OutputTarget,
+    compareResolution?: boolean,
   ) {
     const options = { files, outDir, ...(jsRoot ? { jsRoot } : {}), ...(target ? { target } : {}) };
     const fresh = await new Transpiler(options).render();
@@ -295,6 +296,13 @@ describe("watch mode equals a cold compilation after every edit", () => {
       Object.fromEntries([...map].map(([path, file]) => [path, file.diagnostics]).sort());
     expect(diagnostics(build.files), `${label}: backend diagnostics`).toEqual(diagnostics(fresh.files));
     expect(build.analysis.generation, `${label}: generation diagnostics`).toEqual(fresh.analysis.generation);
+    // I-11: a file leaving or joining the program is visible in the resolution
+    // report too — the dependency lists and the unresolved references.
+    if (compareResolution) {
+      expect(canonical(build.analysis.resolution), `${label}: resolution report`).toBe(
+        canonical(fresh.analysis.resolution),
+      );
+    }
   }
 
   /**
@@ -1044,6 +1052,300 @@ declare namespace AppDep {
     },
     timeout(120_000),
   );
+
+  /**
+   * I-11: every way a file leaves or joins the program (P6). Each scenario is
+   * a watch session whose edits delete a dependency, drop a reference, rename
+   * a file, create one or delete an input; every rebuild is compared with a
+   * cold build of the same files — every Dart output byte for byte, the
+   * resolution report, the linked IR, the link report and the export graph
+   * (D-16). A dependency that leaves must leave the session's file set, as a
+   * cold build of the same files never sees it; a reference removed while its
+   * file stays must drop the file from the program.
+   */
+  interface LeaveJoinStep {
+    name: string;
+    /** Files or directories created or replaced before the rebuild, root-relative. */
+    write?: Record<string, string>;
+    /** Files or directories deleted before the rebuild, root-relative. */
+    remove?: string[];
+    /** The changed paths a watcher would report, root-relative. */
+    changed: string[];
+    /** The inputs a cold build of the same disk state is given; defaults to the scenario's. */
+    inputs?: string[];
+    check?: (dart: string, build: WatchBuild) => void;
+  }
+
+  async function runLeaveJoin(
+    label: string,
+    initial: Record<string, string>,
+    inputs: string[],
+    steps: LeaveJoinStep[],
+    setup?: (root: string) => void,
+  ) {
+    const root = mkdtempSync(join(tmpdir(), "dartify-differential-leave-join-"));
+    roots.push(root);
+    setup?.(root);
+    for (const [name, content] of Object.entries(initial)) {
+      mkdirSync(dirname(join(root, name)), { recursive: true });
+      writeFileSync(join(root, name), content);
+    }
+    const files = inputs.map((name) => join(root, name));
+    const outDir = join(root, "out");
+    const session = new WatchSession({ files, outDir });
+    await expectEquivalent(await session.build(), files, outDir, `${label}: initial build`, undefined, undefined, true);
+    for (const step of steps) {
+      for (const [name, content] of Object.entries(step.write ?? {})) {
+        mkdirSync(dirname(join(root, name)), { recursive: true });
+        writeFileSync(join(root, name), content);
+      }
+      for (const name of step.remove ?? []) rmSync(join(root, name), { recursive: true, force: true });
+      const build = await session.build(step.changed.map((name) => join(root, name)));
+      const coldFiles = (step.inputs ?? inputs).map((name) => join(root, name));
+      await expectEquivalent(build, coldFiles, outDir, `${label}: ${step.name}`, undefined, undefined, true);
+      step.check?.([...build.files.values()].map((file) => file.content).join("\n"), build);
+    }
+  }
+
+  const DEP_MODULE = "export interface Marker {\n  tag: string;\n}\n";
+  const DEP_NAMESPACE = "declare namespace AppDep {\n  interface Marker {\n    tag: string;\n  }\n}\n";
+
+  /**
+   * I-11's deletion forms. Before the fix, a dependency that was not an input
+   * had no canonical identity cached when it was deleted — a file system
+   * cannot realpath a path that no longer exists — so the session looked the
+   * project up with a spelling it did not know, never removed the file, and
+   * the long-lived program kept reaching it through the resolution it cached
+   * while the file was there: its library stayed in the output and the file
+   * set while a cold build of the same files wrote only the rest.
+   */
+  test("a dependency reached by import leaves the program when it is deleted", async () => {
+    await runLeaveJoin(
+      "delete-import",
+      {
+        "dep.d.ts": DEP_MODULE,
+        "main.d.ts": `import { Marker } from "./dep";\nexport declare function use(m: Marker): Marker;\n`,
+      },
+      ["main.d.ts"],
+      [{ name: "dep deleted", remove: ["dep.d.ts"], changed: ["dep.d.ts"] }],
+    );
+  }, timeout(60_000));
+
+  test("a dependency reached by export … from leaves the program when it is deleted", async () => {
+    await runLeaveJoin(
+      "delete-export",
+      {
+        "dep.d.ts": DEP_MODULE,
+        "main.d.ts": `export { Marker } from "./dep";\nexport declare function note(): string;\n`,
+      },
+      ["main.d.ts"],
+      [{ name: "dep deleted", remove: ["dep.d.ts"], changed: ["dep.d.ts"] }],
+    );
+  }, timeout(60_000));
+
+  test("a dependency reached by an import(\"…\") type leaves the program when it is deleted", async () => {
+    await runLeaveJoin(
+      "delete-import-type",
+      {
+        "dep.d.ts": DEP_MODULE,
+        "main.d.ts": `export declare function use(m: import("./dep").Marker): import("./dep").Marker;\n`,
+      },
+      ["main.d.ts"],
+      [{ name: "dep deleted", remove: ["dep.d.ts"], changed: ["dep.d.ts"] }],
+    );
+  }, timeout(60_000));
+
+  test("a dependency reached by a top-level import x = require() leaves the program when it is deleted", async () => {
+    await runLeaveJoin(
+      "delete-import-equals",
+      {
+        "dep.d.ts": DEP_NAMESPACE,
+        "main.d.ts": `import x = require("./dep");\nexport declare function use(m: AppDep.Marker): AppDep.Marker;\n`,
+      },
+      ["main.d.ts"],
+      [{ name: "dep deleted", remove: ["dep.d.ts"], changed: ["dep.d.ts"] }],
+    );
+  }, timeout(60_000));
+
+  /**
+   * The I-11 row's related gap: the `sourceFile.imports` list the pruning
+   * walks omits a nested `import x = require()`. The compiler itself never
+   * adds a file reached only through such a specifier (its own file-adding
+   * pass walks the same list), so neither build has the file: the edit pins
+   * that equality, and the report names the specifier unresolved either way.
+   */
+  test("a nested import x = require() in declare module never joins the program", async () => {
+    await runLeaveJoin(
+      "nested-import-equals",
+      {
+        "dep.d.ts": DEP_NAMESPACE,
+        "main.d.ts": `declare module "m" {\n  import x = require("./dep");\n  export = x;\n}\n`,
+      },
+      ["main.d.ts"],
+      [{ name: "dep deleted", remove: ["dep.d.ts"], changed: ["dep.d.ts"] }],
+    );
+  }, timeout(60_000));
+
+  test("a dependency reached by a /// <reference path> leaves the program when it is deleted", async () => {
+    await runLeaveJoin(
+      "delete-reference-path",
+      {
+        "dep.d.ts": DEP_NAMESPACE,
+        "main.d.ts": `/// <reference path="./dep.d.ts" />\nexport declare function use(m: AppDep.Marker): AppDep.Marker;\n`,
+      },
+      ["main.d.ts"],
+      [{ name: "dep deleted", remove: ["dep.d.ts"], changed: ["dep.d.ts"] }],
+    );
+  }, timeout(60_000));
+
+  /** The I-11 case itself: the directive form the issue was found through. */
+  test("a dependency reached by a relative /// <reference types> leaves the program when it is deleted", async () => {
+    await runLeaveJoin(
+      "delete-reference-types",
+      {
+        "dep.d.ts": DEP_NAMESPACE,
+        "main.d.ts": `/// <reference types="./dep" />\nexport declare function use(m: AppDep.Marker): AppDep.Marker;\n`,
+      },
+      ["main.d.ts"],
+      [{ name: "dep deleted", remove: ["dep.d.ts"], changed: ["dep.d.ts"] }],
+    );
+  }, timeout(60_000));
+
+  test("a package dependency reached by /// <reference types> leaves the program when it is deleted", async () => {
+    await runLeaveJoin(
+      "delete-reference-types-package",
+      {
+        "node_modules/pkg/package.json": JSON.stringify({ name: "pkg", version: "1.0.0", types: "index.d.ts" }),
+        "node_modules/pkg/index.d.ts": DEP_NAMESPACE,
+        "main.d.ts": `/// <reference types="pkg" />\nexport declare function use(m: AppDep.Marker): AppDep.Marker;\n`,
+      },
+      ["main.d.ts"],
+      [
+        {
+          name: "the package deleted",
+          remove: ["node_modules/pkg"],
+          changed: ["node_modules/pkg/index.d.ts"],
+        },
+      ],
+    );
+  }, timeout(60_000));
+
+  /**
+   * A reference removed by an edit while its file stays: the file must leave
+   * the program, as a cold build of the edited file never reaches it.
+   */
+  test("a reference removed by an edit while its file stays drops the file from the program", async () => {
+    await runLeaveJoin(
+      "edit-remove-reference",
+      {
+        "dep.d.ts": DEP_NAMESPACE,
+        "main.d.ts": `/// <reference types="./dep" />\n/// <reference path="./dep.d.ts" />\nimport x = require("./dep");\nexport declare function use(m: AppDep.Marker): AppDep.Marker;\n`,
+      },
+      ["main.d.ts"],
+      [
+        {
+          name: "the references removed, dep still on disk",
+          write: {
+            "main.d.ts": `export declare function use(m: AppDep.Marker): AppDep.Marker;\n`,
+          },
+          changed: ["main.d.ts"],
+        },
+      ],
+    );
+  }, timeout(60_000));
+
+  test("a renamed file leaves its old identity and joins under the new one", async () => {
+    await runLeaveJoin(
+      "rename-dep",
+      {
+        "dep.d.ts": DEP_NAMESPACE,
+        "main.d.ts": `/// <reference types="./dep" />\nexport declare function use(m: AppDep.Marker): AppDep.Marker;\n`,
+      },
+      ["main.d.ts"],
+      [
+        {
+          name: "dep renamed to dep2, the reference updated",
+          write: { "dep2.d.ts": DEP_NAMESPACE, "main.d.ts": `/// <reference types="./dep2" />\nexport declare function use(m: AppDep.Marker): AppDep.Marker;\n` },
+          remove: ["dep.d.ts"],
+          changed: ["dep.d.ts", "dep2.d.ts", "main.d.ts"],
+        },
+      ],
+    );
+  }, timeout(60_000));
+
+  test("a file that appears makes the pending reference resolve (DAR-016)", async () => {
+    await runLeaveJoin(
+      "appear-resolves",
+      { "main.d.ts": `import { Marker } from "./dep";\nexport declare function use(m: Marker): Marker;\n` },
+      ["main.d.ts"],
+      [{ name: "dep appears", write: { "dep.d.ts": DEP_MODULE }, changed: ["dep.d.ts"] }],
+    );
+  }, timeout(60_000));
+
+  test("an input is deleted", async () => {
+    await runLeaveJoin(
+      "delete-input",
+      { "a.d.ts": "export declare function fa(): number;\n", "b.d.ts": "export declare function fb(): string;\n" },
+      ["a.d.ts", "b.d.ts"],
+      [{ name: "a deleted", remove: ["a.d.ts"], changed: ["a.d.ts"], inputs: ["b.d.ts"] }],
+    );
+  }, timeout(60_000));
+
+  /**
+   * D-51's shape in the deletion case: the inputs are spelled through a
+   * symlinked directory, so a deleted file's given spelling is not the
+   * canonical identity the project knows it by. Before the fix the session
+   * could not resolve that identity once the file was gone (I-11).
+   */
+  test.skipIf(symlinkReason !== undefined)(
+    `a dependency under a symlinked spelling leaves the program when it is deleted${symlinkReason ? ` (skipped: ${symlinkReason})` : ""}`,
+    async () => {
+      await runLeaveJoin(
+        "symlinked-delete",
+        {
+          "real/dep.d.ts": DEP_NAMESPACE,
+          "real/main.d.ts": `/// <reference types="./dep" />\nexport declare function use(m: AppDep.Marker): AppDep.Marker;\n`,
+        },
+        ["link/main.d.ts"],
+        [{ name: "dep deleted through the link", remove: ["link/dep.d.ts"], changed: ["link/dep.d.ts"] }],
+        (root) => {
+          mkdirSync(join(root, "real"), { recursive: true });
+          symlinkSync(join(root, "real"), join(root, "link"));
+        },
+      );
+    },
+    timeout(60_000),
+  );
+
+  /**
+   * I-04 (D-53): a declaration written with an initializer takes its type
+   * from the checker, which reads the file that declares the enum. Editing
+   * that file must move the dependent's output, not only equal a cold build.
+   */
+  test("an initializer's checker type follows the file it comes from (I-04, D-53)", async () => {
+    await runLeaveJoin(
+      "inferred-type",
+      {
+        "kind.d.ts": "export enum Kind {\n  A,\n  B,\n}\n",
+        "user.d.ts": `import { Kind } from "./kind";\nexport declare const mode = Kind.A;\n`,
+      },
+      ["kind.d.ts", "user.d.ts"],
+      [
+        {
+          name: "the enum becomes a string enum",
+          write: { "kind.d.ts": `export enum Kind {\n  A = "a",\n  B = "b",\n}\n` },
+          changed: ["kind.d.ts"],
+          check: (dart) => expect(dart).toContain("String get mode"),
+        },
+        {
+          name: "the enum is numeric again, with a member added",
+          write: { "kind.d.ts": "export enum Kind {\n  A,\n  B,\n  C,\n}\n" },
+          changed: ["kind.d.ts"],
+          check: (dart) => expect(dart).toContain("num get mode"),
+        },
+      ],
+    );
+  }, timeout(60_000));
 
   // ~15 s of cold three.js compilations: `pnpm test:incremental` and CI.
   test.skipIf(process.env.DARTIFY_INCREMENTAL !== "1")("three.js edit sequence", async () => {

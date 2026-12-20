@@ -9,7 +9,7 @@
  * Without a `realpath` (the memory file system, a browser) every function is
  * the identity and the behaviour is exactly what it was.
  */
-import { dirname } from "../paths";
+import { dirname, join } from "../paths";
 
 export interface FileIdentities {
   /** The canonical (real) path of `path`; `path` itself when there is no `realpath`. */
@@ -52,10 +52,45 @@ export function createFileIdentities(
   cache: Map<string, string> = new Map(),
 ): FileIdentities {
   const canonicalCache = cache;
+  /**
+   * `realpath`, answered once and cached: the walk below asks for ancestors
+   * too, and an answer — a resolved path, the path itself where nothing above
+   * it is a symlink, or the path itself where it does not exist — is stable.
+   */
+  const realpathOf = (target: string): string => {
+    const cached = canonicalCache.get(target);
+    if (cached !== undefined) return cached;
+    const real = realpath!(target);
+    canonicalCache.set(target, real);
+    return real;
+  };
   const canonicalOf = (path: string): string => {
     if (realpath === undefined) return path;
-    let canonical = canonicalCache.get(path);
-    if (canonical === undefined) canonicalCache.set(path, (canonical = realpath(path)));
+    const direct = realpathOf(path);
+    if (direct !== path) return direct;
+    // The path resolved to itself: either nothing above it is a symlink, or
+    // it no longer exists and the file system cannot resolve it — a watch
+    // session canonicalizes every file a change names, including one it
+    // deleted, and a deleted file's realpath fails (I-11). In the second case
+    // the deepest ancestor that resolves through a symlink still names the
+    // file by the identity the project knows it by (D-51): rejoin the
+    // segments below it.
+    const tail: string[] = [];
+    let current = path;
+    let resolved: string | undefined;
+    for (;;) {
+      const parent = dirname(current);
+      if (parent === current) break;
+      tail.unshift(current.slice(parent.length + 1));
+      current = parent;
+      const real = realpathOf(current);
+      if (real !== current) {
+        resolved = real;
+        break;
+      }
+    }
+    const canonical = resolved === undefined ? path : join(resolved, ...tail);
+    canonicalCache.set(path, canonical);
     return canonical;
   };
 
