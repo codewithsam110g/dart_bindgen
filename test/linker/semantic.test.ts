@@ -762,3 +762,235 @@ describe("4.14 legal scope-derived names", () => {
     expect(content).toContain("get JS$_hidden");
   });
 });
+
+describe("I-20: an interface merged with a class is one Dart type", () => {
+  test("the issue's reproduction merges into one class with both halves' members", async () => {
+    await withTestProject(
+      {
+        "box.d.ts": [
+          "export interface Box { tag: string }",
+          "export declare class Box<T = unknown> { constructor(); value: T }",
+          "export declare class Crate extends Box { size: number }",
+        ].join("\n"),
+      },
+      ({ analysis, files, symbols }) => {
+        const file = files.get("box.d.ts")!;
+        const group = symbols.get(`${file}::Box`)?.[0];
+        expect(group?.facets).toHaveLength(1);
+        const merged = group!.facets[0];
+        expect(merged.ir.kind).toBe("class");
+        expect(merged.ir.dartName).toBe("Box");
+        const declaration = merged.ir as IRClass;
+        expect(declaration.typeParams.map((parameter) => parameter.name)).toEqual(["T"]);
+        expect(declaration.properties.map((property) => property.name).sort()).toEqual([
+          "tag",
+          "value",
+        ]);
+        expect(declaration.constructors).toHaveLength(1);
+        // The subclass's `extends Box` links to the one merged type.
+        const crate = symbols.get(`${file}::Crate`)?.[0].facets[0].ir as IRClass;
+        expect(crate.extends?.reference?.resolvedFQN).toBe(`${file}::Box`);
+        expect(
+          analysis.link.semantic.diagnostics.filter(
+            (diagnostic) => diagnostic.code === "DECLARATION_MERGE_CONFLICT",
+          ),
+        ).toEqual([]);
+      },
+    );
+  });
+
+  test("a type parameter one half leaves defaulted merges like TypeScript's (TS2428's rule)", async () => {
+    await withTestProject(
+      {
+        "pixi-shape.d.ts": [
+          "export interface Layer<C> { label: C }",
+          "export declare class Layer<C = string> { depth: C }",
+        ].join("\n"),
+      },
+      ({ files, symbols }) => {
+        const file = files.get("pixi-shape.d.ts")!;
+        const group = symbols.get(`${file}::Layer`)?.[0];
+        expect(group?.facets).toHaveLength(1);
+        const declaration = group!.facets[0].ir as IRClass;
+        expect(declaration.typeParams.map((parameter) => parameter.name)).toEqual(["C"]);
+        expect(declaration.properties.map((property) => property.name).sort()).toEqual([
+          "depth",
+          "label",
+        ]);
+      },
+    );
+  });
+
+  test("the merged type's parameters are the union of the declarations' lists", async () => {
+    await withTestProject(
+      {
+        "union.d.ts": [
+          "export interface Box<T> { tag: T }",
+          "export declare class Box<T, U = string> { value: U }",
+        ].join("\n"),
+      },
+      ({ files, symbols }) => {
+        const file = files.get("union.d.ts")!;
+        const declaration = symbols.get(`${file}::Box`)?.[0].facets[0].ir as IRClass;
+        expect(declaration.typeParams.map((parameter) => parameter.name)).toEqual(["T", "U"]);
+        // The class's default is the merged parameter's when the interface leaves it out.
+        expect(declaration.typeParams[1].default?.name).toBe("string");
+      },
+    );
+  });
+
+  test("preserves and diagnoses type parameters TypeScript cannot merge", async () => {
+    const cases: [string, string[]][] = [
+      [
+        "constraints-differ",
+        [
+          "export interface Box<T extends string> { tag: T }",
+          "export declare class Box<T extends number> { value: T }",
+        ],
+      ],
+      [
+        "names-differ",
+        ["export interface Box<T> { tag: T }", "export declare class Box<U> { value: U }"],
+      ],
+      [
+        "extra-without-default",
+        ["export interface Box<T> { tag: T }", "export declare class Box<T, U> { value: U }"],
+      ],
+      [
+        "interface-generic-class-not",
+        ["export interface Box<T> { tag: T }", "export declare class Box { value: number }"],
+      ],
+    ];
+    for (const [name, lines] of cases) {
+      await withTestProject(
+        { [`${name}.d.ts`]: lines.join("\n") },
+        ({ analysis, files, symbols }) => {
+          const file = files.get(`${name}.d.ts`)!;
+          const group = symbols.get(`${file}::Box`)?.[0];
+          expect(group?.facets, name).toHaveLength(2);
+          expect(
+            group?.facets.map((facet) => facet.ir.dartName),
+            name,
+          ).toEqual(["Box", "Box_2"]);
+          expect(
+            analysis.link.semantic.diagnostics,
+            name,
+          ).toContainEqual(
+            expect.objectContaining({
+              code: "DECLARATION_MERGE_CONFLICT",
+              ownerFQN: `${file}::Box`,
+              action: "preservedUnmerged",
+            }),
+          );
+        },
+      );
+    }
+  });
+
+  test("heritage from both declarations applies to the merged class", async () => {
+    await withTestProject(
+      {
+        "heritage.d.ts": [
+          "export interface Origin { origin: string }",
+          "export interface Tagged { tag2: string }",
+          "export declare class Holds extends Origin { held: number }",
+          "export interface Holds extends Tagged { note: string }",
+        ].join("\n"),
+      },
+      ({ files, symbols }) => {
+        const file = files.get("heritage.d.ts")!;
+        const group = symbols.get(`${file}::Holds`)?.[0];
+        expect(group?.facets).toHaveLength(1);
+        const merged = group!.facets[0].ir as IRClass;
+        expect(merged.properties.map((property) => property.name).sort()).toEqual([
+          "held",
+          "note",
+        ]);
+        // The class keeps its own `extends`, and it links to `Origin` — not to
+        // the interface half's heritage (a merged class's heritage clause
+        // resolves through the other declaration's type without this check).
+        expect(merged.extends?.reference?.resolvedFQN).toBe(`${file}::Origin`);
+        expect(merged.implements.map((type) => type.reference?.resolvedFQN)).toEqual([
+          `${file}::Tagged`,
+        ]);
+      },
+    );
+  });
+
+  test("merges the halves of a global declared in two files", async () => {
+    await withTestProject(
+      {
+        "globals-a.d.ts": "interface GlobalBox { tag: string }",
+        "globals-b.d.ts": "declare class GlobalBox<T = unknown> { value: T }",
+      },
+      ({ analysis, files, symbols }) => {
+        // The global merge (HD-06) owns the symbol to the first declaring file;
+        // the per-group merge then folds the class half into it.
+        const owner = files.get("globals-a.d.ts")!;
+        const group = symbols.get(`${owner}::GlobalBox`)?.[0];
+        expect(group?.facets).toHaveLength(1);
+        expect(group?.facets[0].ir.kind).toBe("class");
+        const declaration = group!.facets[0].ir as IRClass;
+        expect(declaration.typeParams.map((parameter) => parameter.name)).toEqual(["T"]);
+        expect(declaration.properties.map((property) => property.name).sort()).toEqual([
+          "tag",
+          "value",
+        ]);
+        expect(symbols.has(`${files.get("globals-b.d.ts")}::GlobalBox`)).toBe(false);
+        expect(analysis.link.semantic.redirects).toContainEqual(
+          expect.objectContaining({
+            fromFQN: `${files.get("globals-b.d.ts")}::GlobalBox`,
+            reason: "globalMerge",
+          }),
+        );
+      },
+    );
+  });
+
+  test("a conflicting member keeps the merge refused, with the diagnostic", async () => {
+    await withTestProject(
+      {
+        "conflict.d.ts": [
+          "export interface Box { value: string }",
+          "export declare class Box { value: number }",
+        ].join("\n"),
+      },
+      ({ analysis, files, symbols }) => {
+        const file = files.get("conflict.d.ts")!;
+        const group = symbols.get(`${file}::Box`)?.[0];
+        expect(group?.facets).toHaveLength(2);
+        expect(group?.facets.map((facet) => facet.ir.dartName)).toEqual(["Box", "Box_2"]);
+        expect(analysis.link.semantic.diagnostics).toContainEqual(
+          expect.objectContaining({
+            code: "DECLARATION_MERGE_CONFLICT",
+            ownerFQN: `${file}::Box`,
+            action: "preservedUnmerged",
+          }),
+        );
+      },
+    );
+  });
+
+  test("a callable or constructable interface half keeps the merge refused", async () => {
+    await withTestProject(
+      {
+        "callable.d.ts": [
+          "export interface Box { (x: number): void; tag: string }",
+          "export declare class Box { value: number }",
+        ].join("\n"),
+      },
+      ({ analysis, files, symbols }) => {
+        const file = files.get("callable.d.ts")!;
+        const group = symbols.get(`${file}::Box`)?.[0];
+        expect(group?.facets).toHaveLength(2);
+        expect(analysis.link.semantic.diagnostics).toContainEqual(
+          expect.objectContaining({
+            code: "DECLARATION_MERGE_CONFLICT",
+            ownerFQN: `${file}::Box`,
+            action: "preservedUnmerged",
+          }),
+        );
+      },
+    );
+  });
+});

@@ -539,4 +539,16 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
     const stdout = run("node", ["globals_run.cjs"], root);
     expect(stdout).toBe(readFileSync(resolve("def_files/synthetic/globals/main.expected"), "utf8"));
   }, 600_000);
+
+  test("dart2js output binds an interface merged with a class as one type (I-20)", () => {
+    // The merged type carries the members of both declarations, the subclass
+    // reads them through Dart inheritance, the global merge's two script files
+    // are one class, and the namespace's member is a top-level binding.
+    mkdirSync(join(root, "web"), { recursive: true });
+    copyFileSync(resolve("def_files/synthetic/i20/main.dart"), join(root, "web", "i20_main.dart"));
+    copyFileSync(resolve("def_files/synthetic/i20/probe.js"), join(root, "i20_probe.js"));
+    run("dart", ["compile", "js", "-o", "i20_out.js", "web/i20_main.dart"], root);
+    writeFileSync(join(root, "i20_run.cjs"), 'require("./i20_probe.js");\nrequire("./i20_out.js");\n');
+    expect(run("node", ["i20_run.cjs"], root)).toBe(readFileSync(resolve("def_files/synthetic/i20/main.expected"), "utf8"));
+  }, 600_000);
 });

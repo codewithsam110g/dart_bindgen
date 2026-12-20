@@ -98,7 +98,10 @@ function mergeInterfaces(
   const declarations = facets.map(
     (facet) => facet.ir as IRInterface,
   );
-  if (!compatibleTypeParameters(declarations.map((value) => value.typeParams))) {
+  const typeParams = mergedTypeParameters(
+    declarations.map((value) => value.typeParams),
+  );
+  if (!typeParams) {
     diagnoseConflict(report, fqn, "Interface type parameters are incompatible");
     return undefined;
   }
@@ -123,6 +126,9 @@ function mergeInterfaces(
 
   const canonical = structuredClone(declarations[0]);
   canonical.jsDoc = combinedDocs(declarations);
+  // The union, not the first declaration's list: a later declaration may add
+  // a defaulted parameter the first one omits.
+  canonical.typeParams = typeParams;
   canonical.extends = uniqueSemantic(
     declarations.flatMap((value) => value.extends),
   );
@@ -153,12 +159,11 @@ function mergeClassInterface(
 ): SymbolFacet | undefined {
   const classDeclaration = classFacet.ir as IRClass;
   const interfaceDeclaration = interfaceFacet.ir as IRInterface;
-  if (
-    !compatibleTypeParameters([
-      classDeclaration.typeParams,
-      interfaceDeclaration.typeParams,
-    ])
-  ) {
+  const typeParams = mergedTypeParameters([
+    classDeclaration.typeParams,
+    interfaceDeclaration.typeParams,
+  ]);
+  if (!typeParams) {
     diagnoseConflict(report, fqn, "Class/interface type parameters are incompatible");
     return undefined;
   }
@@ -197,6 +202,9 @@ function mergeClassInterface(
 
   const merged = structuredClone(classDeclaration);
   merged.jsDoc = combinedDocs([classDeclaration, interfaceDeclaration]);
+  // The union, not the class's own list: the interface may add a defaulted
+  // parameter the class omits, or keep one the class defaults.
+  merged.typeParams = typeParams;
   merged.implements = uniqueSemantic([
     ...merged.implements,
     ...interfaceDeclaration.extends,
@@ -558,11 +566,59 @@ function combinedFacet(
   };
 }
 
-function compatibleTypeParameters(
+/**
+ * The type parameters TypeScript gives merged declarations (TS2428's rule,
+ * `areTypeParametersIdentical`): the union of the declarations' lists by
+ * position — the order the lists arrive in does not change the result. Names
+ * must agree at every position; a constraint or a default one declaration
+ * writes is the merged parameter's when another side leaves it out, and two
+ * that differ are incompatible; a declaration may omit trailing parameters
+ * only when every omitted one has a default (a list with an omitted
+ * non-default parameter cannot be completed). Returns undefined when the
+ * lists cannot be merged.
+ */
+function mergedTypeParameters(
   lists: readonly IRTypeParam[][],
-): boolean {
-  const first = semanticKey(lists[0] ?? []);
-  return lists.every((list) => semanticKey(list) === first);
+): IRTypeParam[] | undefined {
+  const union: IRTypeParam[] = [];
+  for (const list of lists) {
+    for (const [index, parameter] of list.entries()) {
+      const existing = union[index];
+      if (!existing) {
+        union.push(structuredClone(parameter));
+        continue;
+      }
+      if (existing.name !== parameter.name) return undefined;
+      if (existing.constraint && parameter.constraint) {
+        if (
+          semanticKey(existing.constraint) !== semanticKey(parameter.constraint)
+        ) {
+          return undefined;
+        }
+      } else if (!existing.constraint && parameter.constraint) {
+        existing.constraint = structuredClone(parameter.constraint);
+      }
+      if (existing.default && parameter.default) {
+        if (
+          semanticKey(existing.default) !== semanticKey(parameter.default)
+        ) {
+          return undefined;
+        }
+      } else if (!existing.default && parameter.default) {
+        existing.default = structuredClone(parameter.default);
+      }
+    }
+  }
+  // TypeScript checks each declaration's count against the union's: between
+  // the first defaulted parameter's position and the union's length.
+  let minimum = 0;
+  union.forEach((parameter, index) => {
+    if (!parameter.default) minimum = index + 1;
+  });
+  for (const list of lists) {
+    if (list.length < minimum) return undefined;
+  }
+  return union;
 }
 
 function mergeNamedMembers<T extends { name: string; jsName?: string }>(

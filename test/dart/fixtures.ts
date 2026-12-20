@@ -116,6 +116,9 @@ export const FIXTURE_SETS: Record<string, string[]> = {
     "alias-pub",
     "alias-entry",
   ].map((name) => `def_files/synthetic/exports/exp/${name}.d.ts`),
+  // I-20: an interface merged with a class is one Dart type; the shapes that were two
+  // types before the fix, in a module and across two script files; see def_files/synthetic/i20/README.md.
+  i20: ["merge", "globals_a", "globals_b"].map((name) => `def_files/synthetic/i20/${name}.d.ts`),
 };
 
 /**

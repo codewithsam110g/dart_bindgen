@@ -20,6 +20,11 @@ function referenceNameNode(node: ReferenceLikeNode): ts.Node {
     : node.getExpression();
 }
 
+/** The last scope segment of a written or resolved name: `Outer.Inner` -> `Inner`. */
+function leafNameOf(name: string): string {
+  return name.slice(name.lastIndexOf(".") + 1);
+}
+
 function syntaxReference(node: ReferenceLikeNode, error?: unknown): IRReferenceTarget {
   const writtenName = referenceNameNode(node).getText();
   const checkerError =
@@ -152,6 +157,15 @@ function collectReferenceTarget(node: ReferenceLikeNode): CollectedReference {
       const type = node.getType();
       symbol = type.getAliasSymbol() ?? type.getSymbol();
       if (symbol?.isAlias()) symbol = symbol.getAliasedSymbol();
+      // The checker can answer through a merged symbol's other declaration: a
+      // class merged with an interface resolves its own heritage clause to the
+      // interface's heritage type (TypeScript's checker; reproduced through
+      // ts-morph 28 and typescript 5.8). Keep the fallback only when it names
+      // what was written; otherwise the written name's own pseudo-FQN is the
+      // honest answer, and the linker resolves it by name in this file.
+      if (symbol && leafNameOf(symbol.getName()) !== leafNameOf(writtenName)) {
+        symbol = undefined;
+      }
     }
 
     if (!symbol) return { reference: syntaxReference(node) };

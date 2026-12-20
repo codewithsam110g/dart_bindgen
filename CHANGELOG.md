@@ -63,6 +63,11 @@ All notable changes to this project will be documented in this file.
   `./matter`) and a package whose typings are an ambient `declare module`
   (maplibre-gl's `gl-matrix`) are no longer reported; `import("…")` types and
   `import x = require("…")` are now checked too. Generated output is unchanged.
+- An interface and a class of the same name are one Dart type with the members
+  of both, following TypeScript's merging rule (I-20, D-60). pixi.js's
+  `Container` and `Application` used to come out as two types each
+  (`Container`, `Container_2`), so `Graphics` had no `x`, `y` or `addChild`;
+  three.js's `Material` and chart.js's `Scale` had the same split.
 - Exports bind what the runtime has (D-59): chart.js's entry library exports
   `Chart` and the 31 names its typings re-export explicitly, and
   `Chart.Interaction` replaces a binding to `Chart._default` (I-17); konva's

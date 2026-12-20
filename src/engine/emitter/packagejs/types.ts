@@ -177,6 +177,15 @@ function provablyWithin(
 }
 
 /**
+ * Whether a type parameter keeps its bound as a real Dart bound in `context`.
+ * The bounds that do not (a type parameter, an enum, a dynamic-like, the
+ * owner's own class) are emitted as comments by `emitTypeParams`.
+ */
+export function keepsBound(parameter: IRTypeParam, context: EmitContext): boolean {
+  return keptBound(parameter, context) !== undefined;
+}
+
+/**
  * The bound a type parameter keeps in Dart, emitted in `context`: the name of a project class or interface.
  * A bound that is an enum, a primitive or another type parameter is a comment: it is not a name a TypeScript
  * argument carries, and the bounds that compile today stay as they are (D-48 rule 11). A type argument that

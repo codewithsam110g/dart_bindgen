@@ -501,3 +501,19 @@ D-05–D-15 is in [history/plan-s0-s6.md](history/plan-s0-s6.md).
 - **Why:** each was a library that compiled but did not bind what its runtime has, or wrote no entry at all (chart.js, konva, jQuery), shown by running Dart against the real builds in Chrome. Output that compiled with `1.1.1` changes only where it bound a name the runtime lacks, each file listed in the parity allow-list.
 - **Ref:** I-17, I-18, I-19, [milestones/EXP.md](milestones/EXP.md), `src/symbol/exports.ts`, `src/engine/emitter/packagejs/{index,routes,publicNames}.ts`
 
+### D-60: An interface and a class of one name are one type, merged by TypeScript's rule
+- **Status:** Accepted
+- **Scope:** area: pipeline
+- **Date:** 2026-12-20
+- **Decision:** **Refines D-12.** An interface and a class of one name are one Dart type, merged by TypeScript's declaration-merging rule (TS2428): the merged type's type parameters are the union of the declarations' lists by position; names must agree at every position, a constraint or default one half writes is the merged parameter's and two that differ are incompatible, and a declaration may omit trailing parameters only when each omitted one has a default. The class keeps its constructors, statics and kind and gains the interface's members, and heritage from both declarations applies. A merge TypeScript refuses (differing names, constraints or defaults, an omitted parameter without a default, or the same member key and kind with different types, TS2717) stays refused, both halves kept, with `DECLARATION_MERGE_CONFLICT`. Methods never conflict (they form an overload group). A type reference the parser resolves through the checker's fallback keeps the checker's symbol only when its name matches the written name, because the checker answers a merged class's own heritage clause with the interface half's heritage.
+- **Why:** the merge accepted only identical parameter lists, so pixi.js's `Container` and `Application`, three.js's `Material` and chart.js's `Scale` became two types each, and subclasses such as `Graphics` inherited only the empty interface half (I-20). A pixi.js program that creates a `Graphics`, sets `x` and adds it to a `Container` now runs in Chrome against the real build in both outputs, with no casts.
+- **Ref:** I-20, [milestones/I-20.md](milestones/I-20.md), `src/engine/semantic/merge.ts`, `src/engine/parser/type/typeRefernce.ts`, `def_files/synthetic/i20/`
+
+### D-61: A `package:js` override bound Dart cannot match is a comment
+- **Status:** Accepted
+- **Scope:** area: emitter
+- **Date:** 2026-12-20
+- **Decision:** **Refines D-48 (rule 6) and D-49 (point 2).** When an override's type parameter has a bound that the overridden method's type parameter at that position does not have in Dart (it kept its bound as a comment), the override's bound is left out too and recorded in a comment beside the member; Dart requires an override's type-parameter bounds to match the overridden method's. Instance members with the same number of type parameters only.
+- **Why:** once I-20 merged pixi.js's `Container`, six genuine overrides (`RenderLayer`, `ParticleContainer`) with `U extends Container` became invalid overrides of a base whose bound is a comment, and dart2js refused them. No other package has such an override.
+- **Ref:** I-20, D-48, D-49, `src/engine/emitter/packagejs/declarations.ts` (`overrideBounds`)
+

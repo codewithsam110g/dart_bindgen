@@ -59,6 +59,7 @@ const PROBES: { name: string; main: string; probe: string; expected: string; env
   { name: "shared", main: `${SYNTHETIC}/runtime/shared/js_interop/main.dart`, probe: `${SYNTHETIC}/runtime/shared/probe.js`, expected: `${SYNTHETIC}/runtime/shared/main.expected` },
   { name: "exports", main: `${SYNTHETIC}/exports/js_interop/main.dart`, probe: `${SYNTHETIC}/exports/probe.js`, expected: `${SYNTHETIC}/exports/main.expected` },
   { name: "globals", main: `${SYNTHETIC}/globals/js_interop/main.dart`, probe: `${SYNTHETIC}/globals/probe.js`, expected: `${SYNTHETIC}/globals/main.expected` },
+  { name: "i20", main: `${SYNTHETIC}/i20/js_interop/main.dart`, probe: `${SYNTHETIC}/i20/probe.js`, expected: `${SYNTHETIC}/i20/main.expected` },
   { name: "keys", main: `${TEXT}/runtime/js_interop/main.dart`, probe: `${TEXT}/runtime/probe.js`, expected: `${TEXT}/runtime/main.expected` },
   { name: "jsutil", main: `${TEXT}/jsutil/js_interop/main.dart`, probe: `${TEXT}/jsutil/probe.js`, expected: `${TEXT}/jsutil/main.expected` },
   { name: "jsutil_root", main: `${TEXT}/jsutil/js_interop/main_root.dart`, probe: `${TEXT}/jsutil/probe.js`, expected: `${TEXT}/jsutil/main_root.expected` },
