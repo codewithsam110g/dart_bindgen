@@ -107,6 +107,11 @@ export interface IRType extends IRNode {
    * refer to itself.
    */
   aliasName?: string;
+  /**
+   * The file whose typedef section declares `aliasName` (D-48 rule 8): a type another library borrows (a default
+   * type argument, an override's padded parameter) imports the typedef from there.
+   */
+  aliasFile?: string;
 
   /** Present on non-stdlib, non-type-parameter reference use sites. */
   reference?: IRReferenceTarget;

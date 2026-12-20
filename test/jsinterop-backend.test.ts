@@ -330,11 +330,12 @@ describe("shapes from real packages (D-34)", () => {
       "HERITAGE_GENERIC_CONFLICT",
       "HERITAGE_OVERLAP",
     ]);
-    // The package:js output of the same files is v1's, prefixes included.
-    const v1 = await new Transpiler({ files: REALWORLD, target: "package:js" }).render();
-    const v1Main = [...v1.files.values()].find((file) => file.outputPath.endsWith("/main.dart"))!;
-    expect(v1Main.content).toContain("import 'node.dart' as node;");
-    expect(v1Main.content).toContain("import 'static.dart' as static;");
+    // The package:js output of the same files avoids them too (D-48 rule 7): `static` is a built-in identifier,
+    // and `node` is declared as a member where the prefix is used.
+    const packageJs = await new Transpiler({ files: REALWORLD, target: "package:js" }).render();
+    const packageJsMain = [...packageJs.files.values()].find((file) => file.outputPath.endsWith("/main.dart"))!;
+    expect(packageJsMain.content).toContain("import 'node.dart' as node2;");
+    expect(packageJsMain.content).toContain("import 'static.dart' as static2;");
   });
 
   test("doc comments mentioning @JS or .toJS do not emit an unused dart:js_interop import", async () => {

@@ -1,6 +1,6 @@
 # PJS brief: `package:js` output that works (D-44)
 
-**Status:** Approved (Phase B running)
+**Status:** Done (2026-12-20, merged into `dev`; implementer A's build)
 **Implementer:** a head-to-head. Two implementers build this brief independently from the same commit, in separate
 worktrees: (A) a fresh `implementer` (Sonnet 5.5, its agent default) and (B) a fresh agent on Qwen4 35B-A3B (local,
 through OpenCode). They do not coordinate. The planner reviews both against the same acceptance and merges one.
@@ -105,4 +105,26 @@ them, with A's optionality rule only as the fallback), Array heritage and member
 implementers continue to Phase B under D-48 in their own worktrees. `I-04`'s root fix (asking the checker for an
 initialized member's type) changes `dart:js_interop` output and is out of scope; D-48 rule 9 handles its consequence.
 
+**2026-12-20, Phase B compared (both implementers).** A (Sonnet 5.5) is merged; B (Qwen4) is not. Measured on the
+pinned packages: A compiles 26 of 26 with 0 analyzer errors, 0 `EMIT_ERROR` and 0 emit markers; the 9 packages that
+compiled before are byte-identical to the baseline; `dart:js_interop` output is unchanged (0 of 2,431 files differ);
+parity 83/83, with only the new `pjs*` fixture files in `test/api/parity-allowlist.json`. B compiles 23 of 26 (39
+analyzer errors) and adds 1,996 `MEMBER_RESTATED` warnings, a diagnostic for a change that loses nothing (refused under
+D-49 point 8). B's work is archived outside the repository and discarded. A's deviations from D-48 are accepted and
+recorded as D-49 (the `Array` heritage condition, bounds, raw clauses checked in both views, per-scope prefixes, the two
+heritage conflict diagnostics and the `JS$name` rename, the `EventTarget` member table, monaco under `--js-root
+monaco`, diagnostics only for lossy changes). Finding F1 (should-fix, D-09): a member whose type PJS changes from the
+TypeScript declaration carried no note in the output; sent as fix round 1.
+
+**2026-12-20, fix round 1 (A).** F1 fixed: such a member now has a `/// TypeScript: …` doc comment naming the declared
+type and the overridden member that decided it (129 on the 26 packages: pixi.js, hls.js, phaser). Rule 11 holds: a
+correction the pre-PJS override chain already made (D-24) is replayed and stays silent, so output that compiled before
+is unchanged; four tests pin the comment and its absence. Accepted. Planner checks: the comment text in the real-package
+output; data scan clean; the `src/` diff is confined to the `package:js` backend, the IR's new `aliasFile` field (set
+where a typedef is minted, skipped by structural identity and the walker). Planner fix at the merge: the `emitter/packagejs/` row of `docs/architecture.md` had gained an empty
+table cell. Left for later: I-04 (initialized members, its own brief) and RS-29 (supertypes left out, accepted under
+D-48).
+
 ## History
+
+fix1 (2026-12-20): F1, doc comments on changed member types (D-49 point 8), sent in the implementer's thread.

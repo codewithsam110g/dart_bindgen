@@ -196,6 +196,20 @@ const EDITS: Edit[] = [
     apply: (text) => text.replace('  static "co-unt": number;\n', "  static count: number;\n").replace('  "lo-w",\n', "  Low,\n"),
     check: (dart) => expect(dart).not.toContain("$object"),
   },
+  // D-48: what a type keeps of its heritage, and what it calls a member, depends on the superclass in another file.
+  { name: "kinds: the root class gains a method", file: "base.d.ts", apply: replace("  feed(food: T, extra?: string): void;\n", "  feed(food: T, extra?: string): void;\n  describe(): string;\n") },
+  {
+    name: "kinds: a subclass in another file declares it as a property, which becomes JS$describe",
+    file: "derived.d.ts",
+    apply: replace("  bark(times?: number): string;\n", "  bark(times?: number): string;\n  describe: string;\n"),
+    check: (dart) => expect(dart).toContain("JS$describe"),
+  },
+  {
+    name: "kinds: the root class's member is a property too, so the subclass keeps its plain name",
+    file: "base.d.ts",
+    apply: replace("  describe(): string;\n", "  describe: string;\n"),
+    check: (dart) => expect(dart).not.toContain("JS$describe"),
+  },
 ];
 
 /**

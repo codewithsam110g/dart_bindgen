@@ -125,7 +125,7 @@ export function registerAliasSymbols(
       }
     }
     // Names are read only after every text in the file is minted (`E-29`).
-    for (const [type, alias] of useSitesInFile) type.aliasName = alias.name;
+    for (const [type, alias] of useSitesInFile) { type.aliasName = alias.name; type.aliasFile = file; }
 
     const minted = registry.all();
     if (minted.length === 0) continue;

@@ -27,6 +27,18 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- `--target package:js` output compiles (D-44). Of 26 real npm packages, 9
+  compiled with `1.1.1` (1,617 analyzer errors in the rest); all 26 now pass
+  `dart analyze` with no errors and compile with dart2js. Where Dart's class
+  rules leave no other way, a supertype is left out or a type argument is
+  widened to its bound; each case has a comment in the output and a named
+  diagnostic (`HERITAGE_KIND_CONFLICT`, `HERITAGE_MEMBER_CONFLICT`,
+  `HERITAGE_CYCLE`, `BOUND_WIDENED` and others, D-48, D-49), and a member whose
+  Dart type differs from its TypeScript declaration says so in a doc comment.
+  Output that compiled with `1.1.1` is unchanged.
+- In `package:js` output, a method that overrides a function-typed property of
+  the same name (`init(o?: string): void` against `init?: (o: string) => void`)
+  no longer takes the property's type as its return type (I-05).
 - The in-memory entry point dropped every diagnostic of the Dart backends, so a
   declaration the emitter could not write appeared in the output as an
   `// ERROR emitting` line while no error was reported (I-02). `generate()`
@@ -37,8 +49,9 @@ All notable changes to this project will be documented in this file.
 - The package's `main` is the library, no longer the command line; the
   `dart_bindgen` command is unchanged. The command line's one-shot mode now
   runs on the public library API; its output and the generated files are
-  byte-identical to `1.1.1` apart from the generated-name change below
-  (checked by `pnpm test:parity`).
+  byte-identical to `1.1.1` apart from the generated-name change below and
+  the `package:js` fixes above, which change only output that did not compile
+  before (checked by `pnpm test:parity`).
 - Generated Dart says `dart_bindgen` instead of `dartify` (D-42): the shared
   support library is `dart_bindgen_support.dart` (was `dartify_support.dart`),
   with its `library` line and import prefix, and a file whose name is not a

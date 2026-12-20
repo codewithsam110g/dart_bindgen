@@ -15,17 +15,19 @@ one instead. `D-01`–`D-07` and `I-01`–`I-15` also exist as pre-D3 **finding*
 
 **Where things stand:** `1.0.0` (`package:js`, PR #2) and `1.1.0` / `1.1.1` (`--target js_interop`, PR #3) are merged
 on `main` and published on npm. S0–S6, HG-1–HG-8, the perf/profile pass, and release audit `03-release-62f9beb` + fix
-round are complete. In progress: `API` (`2.0.0`: public API, generated-name rename and `js_interop` as the default
-output; briefs `API-1`, `API-2`; D-40, D-42, D-43); then `API-W` (`2.1.0` watch session API), `L1` and `L2`. Status: `docs/roadmap.md`; register:
+round are complete. In progress: `2.0.0` (`API`: public API, generated-name rename and `js_interop` as the default
+output, briefs `API-1`–`API-3` done, D-40, D-42, D-43; `PJS`: `package:js` output that compiles, done, D-44, D-48,
+D-49; `I-08`: phaser's `js_interop` output, running); then `API-W` (`2.1.0` watch session API), `L1` and `L2`. Status: `docs/roadmap.md`; register:
 `docs/hardening/findings.md`. Do not re-derive findings from scratch; a new defect gets a new ID in the register, not
 only a mention in chat.
 
 ## Non-negotiables
 
 - Default output is `--target js_interop` (D-43); it selects the `dart:js_interop` + `package:web` backend
-  over the same `LinkedProgram` (D-06, D-34, D-35). `--target package:js` keeps the js_facade_gen-compatible
-  output, byte-identical to `1.0.0` once the D-42 names are mapped, until `2.0.0`'s PJS work deliberately
-  changes it to make it work (D-44).
+  over the same `LinkedProgram` (D-06, D-34, D-35). `--target package:js` keeps the js_facade_gen shape of
+  code and compiles on all 26 real packages (D-44, D-48, D-49). Output that compiled at `1.1.1` stays byte-identical
+  to it once the D-42 names are mapped (D-48 rule 11); every file that differs is listed, with its rule, in
+  `test/api/parity-allowlist.json`. A change that alters such output needs a decision.
 - Release order (D-07, D-36): `1.0.0` ships `package:js` first; `--target js_interop` ships next as `1.1.0`.
 - Input is declaration files only — no function-body, statement or expression lowering (D-08).
 - Never degrade silently; degrade to a *named*, documented typedef, never bare `dynamic` (D-09, D-10).

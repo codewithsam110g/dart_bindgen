@@ -24,7 +24,7 @@ import { cachedWebPackage, checkWebTypes } from "../../tools/webTypes";
 import { loadConformanceCases } from "../conformance/cases";
 import { loadLedger } from "../conformance/run";
 import { FILE_NAMES, hostileFiles } from "./hostile-text";
-import { FIXTURE_SETS, JS_ROOTS } from "./fixtures";
+import { FIXTURE_SETS, JS_ROOTS, PACKAGE_JS_ONLY } from "./fixtures";
 
 const ENABLED = process.env.DARTIFY_DART === "1";
 const SYNTHETIC = "def_files/synthetic";
@@ -136,7 +136,7 @@ describe.skipIf(!ENABLED)("Dart acceptance gate, dart:js_interop output", () => 
     writeFileSync(join(root, "pubspec.yaml"), PUBSPEC);
     run("dart", ["pub", "get"], root);
     const sets: [string, string[], string | undefined][] = [
-      ...Object.entries(FIXTURE_SETS).map(([set, files]) => [set, files, JS_ROOTS[set]] as [string, string[], string | undefined]),
+      ...Object.entries(FIXTURE_SETS).filter(([set]) => !PACKAGE_JS_ONLY.has(set)).map(([set, files]) => [set, files, JS_ROOTS[set]] as [string, string[], string | undefined]),
       ...Object.entries(TEXT_SETS).map(([set, { files, jsRoot }]) => [set, files, jsRoot] as [string, string[], string | undefined]),
     ];
     for (const [set, files, jsRoot] of sets) {

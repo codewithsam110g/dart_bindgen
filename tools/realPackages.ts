@@ -30,6 +30,8 @@ interface RealPackage {
   entries: string[];
   /** The global its script build defines, when its declarations are modules without `export as namespace`. */
   jsRoot?: string;
+  /** A root for one output format only. */
+  jsRootByTarget?: Partial<Record<OutputTarget, string>>;
 }
 
 export const PACKAGES: RealPackage[] = [
@@ -41,7 +43,10 @@ export const PACKAGES: RealPackage[] = [
   { name: "maplibre-gl", entries: ["dist/maplibre-gl.d.ts"], jsRoot: "maplibregl" },
   { name: "pixi.js", entries: ["lib/index.d.ts"], jsRoot: "PIXI" },
   { name: "@types/google.maps", entries: ["index.d.ts"] },
-  { name: "monaco-editor", entries: ["monaco.d.ts"] },
+  // Its typings declare `Position`, `Range` and `Selection` globally; `package:js` output binds them as bare
+  // globals unless it has a root, and dart2js refuses a non-static interop class bound to the name of a native
+  // one (`NATIVE_NAME_CONFLICT`). `dart:js_interop` output has no such rule, and a root changes it.
+  { name: "monaco-editor", entries: ["monaco.d.ts"], jsRootByTarget: { "package:js": "monaco" } },
   { name: "konva", entries: ["lib/index.d.ts"], jsRoot: "Konva" },
   { name: "phaser", entries: ["types/phaser.d.ts"] },
   { name: "pdfjs-dist", entries: ["types/src/pdf.d.ts"], jsRoot: "pdfjsLib" },
@@ -69,6 +74,14 @@ export interface PackageResult {
   seconds: number;
   /** Backend and generation diagnostics, by code. */
   diagnostics: Record<string, number>;
+  /**
+   * Declarations whose emission threw (D-26 turns each into an `EMIT_ERROR` diagnostic and a
+   * `// ERROR emitting` marker). A count here beats any analyzer count: the declaration is missing from the
+   * output, so its uses read as undefined names.
+   */
+  emitErrors: number;
+  /** `// ERROR emitting` markers found in the written files. */
+  emitMarkers: number;
   thrown?: string;
   /** `dart analyze` diagnostics, `SEVERITY CODE` → count. */
   analysis: Record<string, number>;
@@ -108,18 +121,34 @@ async function generate(modules: string, root: string, entry: RealPackage, targe
   const version = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).version as string;
   const outDir = join(root, "lib", slug(entry.name));
   rmSync(outDir, { recursive: true, force: true });
-  const result: PackageResult = { name: entry.name, version, target, libraries: 0, seconds: 0, diagnostics: {}, analysis: {}, dart2js: "skipped" };
+  const result: PackageResult = {
+    name: entry.name,
+    version,
+    target,
+    libraries: 0,
+    seconds: 0,
+    diagnostics: {},
+    emitErrors: 0,
+    emitMarkers: 0,
+    analysis: {},
+    dart2js: "skipped",
+  };
+  const jsRoot = entry.jsRootByTarget?.[target] ?? entry.jsRoot;
   const started = Date.now();
   try {
     const report = await new Transpiler({
       files: entry.entries.map((file) => resolve(dir, file)),
       outDir,
       target,
-      ...(entry.jsRoot ? { jsRoot: entry.jsRoot } : {}),
+      ...(jsRoot ? { jsRoot } : {}),
     }).transpile();
     result.libraries = report.files.size;
     for (const file of report.files.values()) {
       for (const diagnostic of file.diagnostics) result.diagnostics[diagnostic.code] = (result.diagnostics[diagnostic.code] ?? 0) + 1;
+    }
+    result.emitErrors = result.diagnostics["EMIT_ERROR"] ?? 0;
+    for (const file of fg.sync("**/*.dart", { cwd: outDir, absolute: true })) {
+      for (const line of readFileSync(file, "utf8").split("\n")) if (line.startsWith("// ERROR emitting")) result.emitMarkers++;
     }
     for (const diagnostic of report.analysis.generation) {
       result.diagnostics["GENERATION"] = (result.diagnostics["GENERATION"] ?? 0) + 1;
@@ -205,6 +234,14 @@ async function main(argv: readonly string[]): Promise<number> {
     all.push(...results);
   }
   writeFileSync(join(out, "results.json"), `${JSON.stringify(all, null, 2)}\n`);
+  for (const target of targets) {
+    const run = all.filter((result) => result.target === target);
+    const errors = run.reduce((sum, result) => sum + Object.entries(result.analysis).filter(([key]) => key.startsWith("ERROR ")).reduce((n, [, count]) => n + count, 0), 0);
+    console.error(
+      `${target}: ${run.filter((result) => result.dart2js === "ok").length} of ${run.length} compile, ${errors} analyzer errors, ` +
+        `${run.reduce((sum, result) => sum + result.emitErrors, 0)} EMIT_ERROR, ${run.reduce((sum, result) => sum + result.emitMarkers, 0)} emit markers`,
+    );
+  }
   return 0;
 }
 
