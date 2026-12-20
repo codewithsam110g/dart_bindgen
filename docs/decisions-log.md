@@ -358,7 +358,7 @@ D-05–D-15 is in [history/plan-s0-s6.md](history/plan-s0-s6.md).
 - **Ref:** D-27, D-35, D-36, D-43, [v2-real-packages.md](v2-real-packages.md)
 
 ### D-45: Linked packages are emitted when they are used
-- **Status:** Accepted
+- **Status:** Refined by D-54
 - **Scope:** area: api
 - **Date:** 2026-12-20
 - **Decision:** Typings linked into the library API (an in-memory `node_modules`) behave exactly like `node_modules` on disk for the CLI: they are not inputs, but when the inputs use their types, bindings for those files are generated and returned (Leaflet with `@types/geojson` linked also yields `geojson/index.dart`). A package that is absent still gives the unresolved-reference diagnostics. D-40's clause "are read for types and are never emitted" is withdrawn.
@@ -376,7 +376,7 @@ D-05–D-15 is in [history/plan-s0-s6.md](history/plan-s0-s6.md).
 - **Ref:** D-39, D-40
 
 ### D-47: Verifiable ready-made bindings, installed with `dart pub` from the site
-- **Status:** Refined by D-52
+- **Status:** Refined by D-52, D-54, D-56
 - **Scope:** area: site
 - **Date:** 2026-12-20
 - **Decision:** Ready-made bindings for supported npm libraries come from a public repository, `codewithsam110g/dart_bindgen-bindings`, which works like DefinitelyTyped but holds no hand-written code: one config per library (npm package, exact version, where its typings come from, the dart_bindgen version and flags) and a runtime test. CI generates the Dart, and users install it with `dart pub` from a package repository the site serves at `https://dart-bindgen.ssrk.dev/pub` (a `hosted:` dependency); nothing is published to pub.dev. Package names are `bindgen_<library>`, where `<library>` is the npm name lowercased with every other character turned into `_` (`h3-js` → `bindgen_h3_js`, `@codemirror/view` → `bindgen_codemirror_view`); an index file in the repository maps each npm package to its name, and CI refuses a duplicate. A package's major and minor version follow the library's, and its patch counts the bindings' own revisions. Packages carry `dart:js_interop` output. Every package must meet all of these, enforced by CI: it is generated only by CI from the recorded inputs; regenerating it from the same inputs gives byte-identical files; its typings match npm's integrity hash; the archive contains only `lib/**/*.dart`, `pubspec.yaml`, `LICENSE`, `README.md` and `CHANGELOG.md` (no `hook/`, no `bin/`, nothing else); the listing carries each archive's SHA-256; each archive has a signed GitHub build attestation; the typings' licence is permissive (MIT, BSD, Apache-2.0 or ISC) and travels with the package; and it passes `dart analyze`, dart2js, dart2wasm and its runtime test against the real library. At the `2.0.0` launch the repository offers the 26 libraries of `docs/v2-real-packages.md`, or the subset of them that meets the bar; after that, libraries are added by pull request. The live demos are a separate, smaller set chosen for being fun and showing variety; the two sets may overlap. Before anything is built, a spike confirms that `dart pub` accepts the repository served as static files.
@@ -452,4 +452,28 @@ D-05–D-15 is in [history/plan-s0-s6.md](history/plan-s0-s6.md).
 - **Decision:** A property, variable or parameter written with an initializer instead of a type annotation (`readonly canBundle = true;`, `declare const LIMIT = 10;`, `readonly kind = Kind.A;`) takes the type the TypeScript checker gives it, lowered as a written type would be: a literal keeps its kind, a widened primitive its base type, an enum member becomes its enum. The initializer expression is never read (D-08). A checker type with no Dart form degrades to a named typedef with the reason `Inferred` (D-09, D-10). Output that compiled at `1.1.1` changes where it held such a bare `dynamic`: D-10 overrides D-48 rule 11 for this case, and every changed file is in the parity allow-list with the cause `I-04 (D-10)`; the allow-list now also covers the conformance cases and the CLI lines.
 - **Why:** the bare `dynamic` (and `JSAny?` in `dart:js_interop` output) was a D-10 violation in both outputs and caused real errors (pixi.js's `canBundle` against supertypes that declare `boolean`, I-04). The checker answers cheaply, as it does for `typeof x` (`T-14`). Turned down: reading literal initializers from the syntax (D-08; it misses enum members and TypeScript's widening rules).
 - **Ref:** I-04, [milestones/I-04.md](milestones/I-04.md), `src/engine/parser/type/inferred.ts`, `test/decl/inferred-types.test.ts`, `def_files/synthetic/i04/`
+
+### D-54: Bindings packages bundle their linked typings (refines D-45, D-47)
+- **Status:** Accepted
+- **Scope:** area: site
+- **Date:** 2026-12-20
+- **Decision:** A ready-made bindings package carries the generator's bindings for every typings package its library links (`@types/leaflet` pulls in `@types/geojson`, whose bindings go into `bindgen_types_leaflet`'s `lib/`). Each linked package is pinned in the library's config with its exact version, integrity hash and licence, meets the same licence bar, and its licence text is appended to the package's `LICENSE` under its own heading.
+- **Why:** the generator writes linked bindings beside the library's and imports them by relative path (D-45); depending on a separate `bindgen_` package instead would need the imports rewritten after generation, so `lib/` would no longer be pure generator output and "rebuild it yourself from a plain install" (D-47, D-52) would stop holding. Cost: a linked library is copied into each package that links it, and the copies are different Dart types. Revisit if many of the supported libraries link the same package, or if the generator gains an option to map a typings package to a Dart package.
+- **Ref:** D-45, D-47, [milestones/BND-1.md](milestones/BND-1.md), `dart_bindgen-bindings/docs/design.md`
+
+### D-55: The bindings archive format
+- **Status:** Accepted
+- **Scope:** area: site
+- **Date:** 2026-12-20
+- **Decision:** A bindings archive is a ustar tar with sorted entries, mode `0644`, owner `0:0` without names, a fixed mtime (`1985-10-26T08:15:00Z`, npm's constant), no directory entries and no path that needs an extended header, gzipped with a hand-written header (no name, no time, OS byte 3) around a deflate stream from a pure-JavaScript library pinned by the lockfile (`fflate`). The build record carries the tar's SHA-256 as well as the archive's, and a golden-hash test makes any change to the format visible. Released versions are never replaced (D-52), so changing the compressor or the format needs a new decision.
+- **Why:** byte-identical rebuilds (D-47) need every byte fixed; Node's `zlib` output depends on the machine's zlib build (Leaflet's tar compressed to 26,398, 26,348 and 27,012 bytes on three zlibs), so a rebuild elsewhere would not match. A pure-JavaScript deflate pinned by the lockfile gives the same bytes on every machine; this is shown on one machine so far, and the first CI run checks it across runners.
+- **Ref:** D-47, D-52, [milestones/BND-1.md](milestones/BND-1.md)
+
+### D-56: What the bindings checks promise (refines D-47)
+- **Status:** Accepted
+- **Scope:** area: site
+- **Date:** 2026-12-20
+- **Decision:** **Refines D-47 with what BND-1 measured.** (1) Names: the leading `@` of a scope is dropped before D-47's rule applies, and `@types/` stays in the name (`@codemirror/view` → `bindgen_codemirror_view`, `@types/leaflet` → `bindgen_types_leaflet`), so `x` and `@types/x` cannot collide. (2) An Apache-2.0 `NOTICE` travels inside the one `LICENSE` file, under its own heading, so the archive's file allow-list stays as D-47 gives it. (3) "Clean" means `dart analyze --fatal-infos --fatal-warnings` with the pinned Dart and `web` versions. (4) The runtime test compiles the program with dart2js and runs it in headless Chrome against the real library, compared with a JavaScript oracle and committed expected output; dart2wasm compiles only. (5) What a hash protects: `dart pub` refuses an archive that does not match the index's `archive_sha256`, and `dart pub get --enforce-lockfile` refuses one that does not match `pubspec.lock`; a plain `dart pub get` against a changed archive whose index entry was changed too accepts it and rewrites the lock. The docs therefore tell users to install with `--enforce-lockfile` where installs must repeat, and to check the build attestation (`gh attestation verify`) as the independent proof; no page promises more.
+- **Why:** each point is what the BND-1 trial showed with real `dart pub` runs (Dart 3.13.5), so D-47's shorter wording would otherwise promise more than the tools do.
+- **Ref:** D-47, D-52, [milestones/BND-1.md](milestones/BND-1.md)
 

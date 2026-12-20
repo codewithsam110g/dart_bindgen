@@ -1,6 +1,6 @@
 # BND-1 brief: the bindings pipeline, end to end, for three libraries
 
-**Status:** Approved
+**Status:** Done (2026-12-20, committed locally in `dart_bindgen-bindings` as `ec13eb3`; no remote yet, D-52)
 **Implementer:** a fresh `implementer` (Sonnet 5.5, its agent default): the brief turns a security bar into a design.
 **Branch:** none in this repository. The work happens in a new local repository at
 `/Users/ssrk/Projects/dart_bindgen-bindings` (the planner creates it empty, on branch `main`; D-52: local first).
@@ -52,5 +52,18 @@ well-known tar library over many dependencies). Nothing new in this repository.
 4. The workflow file exists with every action pinned by SHA, and the report lists what it could not test.
 
 ## Planner rulings
+
+**2026-12-20, review of the report (Sonnet 5.5).** Accepted. Planner checks: the new repository's files scanned (no
+home paths; the only matches are the public site domain), 64 files committed locally on `main`. The implementer's
+evidence: the three archives rebuild byte-identically (SHA-256 per library in the report); every BND1-3 check is shown
+failing on a broken input; `dart pub add` installs from an index on one host and archives on another (D-52's open
+question, plus a 302 to a third host), the hash matches in the archive, the index and `pubspec.lock`; a tampered archive
+is refused. Proposals taken as decisions: bundled linked typings (D-54), the archive format with a pinned pure-JavaScript
+deflate because `node:zlib` bytes depend on the machine (D-55), and D-47's wording made exact (D-56: names, NOTICE,
+analyzer strictness, the runtime host, and what a hash does and does not protect). Deviations accepted, including the
+CLI commands added for the workflow. Left for later: a licence for the repository and its creation on GitHub (the
+owner's), the first CI run (cross-runner reproducibility, real release redirects, attestations), the remaining 23
+libraries (BND-2), and the generator wishes (a `--json` diagnostics output, a package-mapping option for linked typings,
+a `-dev` version suffix for local builds).
 
 ## History
