@@ -1,4 +1,4 @@
-import { resolve } from "path";
+import { resolve, sep } from "path";
 import { describe, expect, test } from "vitest";
 import { Transpiler } from "../../src/transpiler";
 
@@ -191,7 +191,10 @@ describe("rule 8: minted typedefs", () => {
   test("a type another library borrows imports the typedef from the library that wrote it", async () => {
     const files = ["a", "b"].map((name) => resolve(`def_files/synthetic/pjs/leak/${name}.d.ts`));
     const report = await new Transpiler({ files, target: "package:js" }).render();
-    const named = (suffix: string) => [...report.files.values()].find((file) => file.outputPath.endsWith(suffix))!;
+    // The facade names each output with the platform's separators; the suffix
+    // reads them core-style, `/` (I-12).
+    const named = (suffix: string) =>
+      [...report.files.values()].find((file) => file.outputPath.split(sep).join("/").endsWith(suffix))!;
     expect(named("/a.dart").content).toContain("typedef TExtendsA12 = dynamic;");
     // `b` writes the default type argument of `Box`, the typedef `a` minted for its conditional type.
     expect(named("/b.dart").content).toMatch(/import 'a\.dart' show [^;]*\bTExtendsA12\b[^;]*;/);

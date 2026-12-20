@@ -6,6 +6,7 @@ import {
   formatSemanticWarning,
   formatVerboseLinkReport,
 } from "../../src/reporting/linker";
+import { toCorePath } from "../../src/api/node";
 import { RenderReport, Transpiler } from "../../src/transpiler";
 
 const fixtureRoot = resolve("def_files/synthetic/s5_emitter");
@@ -15,7 +16,9 @@ const fixtureFiles = readdirSync(fixtureRoot)
   .map((file) => join(fixtureRoot, file));
 
 function normalizeFixturePaths(value: string): string {
-  return value.split(fixtureRoot).join("<fixture>");
+  // The report names files as the core does, `/` separators on every platform
+  // (I-12), so the fixture root is matched in its core spelling.
+  return value.split(toCorePath(fixtureRoot)).join("<fixture>");
 }
 
 describe("pre-S5 emitter acceptance fixture", () => {

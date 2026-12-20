@@ -1,4 +1,4 @@
-import { resolve } from "path";
+import { resolve, sep } from "path";
 import { describe, expect, test } from "vitest";
 import { Transpiler } from "../src/transpiler";
 import { createBackend, DEFAULT_TARGET, isOutputTarget, OUTPUT_TARGETS } from "../src/engine/emitter/targets";
@@ -323,7 +323,9 @@ describe("shapes from real packages (D-34)", () => {
 
   test("an import prefix avoids names the library's code uses and built-in identifiers", async () => {
     const report = await new Transpiler({ files: REALWORLD, target: "js_interop" }).render();
-    const main = [...report.files.values()].find((file) => file.outputPath.endsWith("/main.dart"))!;
+    // The facade names each output with the platform's separators; the suffix
+    // reads them core-style, `/` (I-12).
+    const main = [...report.files.values()].find((file) => file.outputPath.split(sep).join("/").endsWith("/main.dart"))!;
     expect(main.content).toContain("import 'node.dart' as node2;");
     expect(main.content).toContain("import 'static.dart' as static2;");
     expect(main.content).toContain("  external Node(node2.Node node);");
@@ -336,7 +338,7 @@ describe("shapes from real packages (D-34)", () => {
     // The package:js output of the same files avoids them too (D-48 rule 7): `static` is a built-in identifier,
     // and `node` is declared as a member where the prefix is used.
     const packageJs = await new Transpiler({ files: REALWORLD, target: "package:js" }).render();
-    const packageJsMain = [...packageJs.files.values()].find((file) => file.outputPath.endsWith("/main.dart"))!;
+    const packageJsMain = [...packageJs.files.values()].find((file) => file.outputPath.split(sep).join("/").endsWith("/main.dart"))!;
     expect(packageJsMain.content).toContain("import 'node.dart' as node2;");
     expect(packageJsMain.content).toContain("import 'static.dart' as static2;");
   });

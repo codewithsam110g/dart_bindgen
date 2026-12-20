@@ -204,6 +204,9 @@ the amount of code it writes.
   `readme` (the library examples), `format` (`formatReport`: its lines equal the `log` callback's and the watch session's), `cli-boundary` (the CLI's one-shot mode imports only the two entries) · `test:parity`
   (opt-in: every corpus in both targets and 19 CLI command lines against `dart_bindgen@1.1.1`, the pinned dev
   dependency `dart_bindgen_1_1_1`) · `test:browser` (opt-in: headless Chrome, throwaway profile, output equals Node's).
-- **Cross-platform notes:** Linux and Windows builds run headless (CI and remote build hosts). On Windows,
-  `test:stress`'s inline `DARTIFY_STRESS=1` is POSIX syntax: set the variable separately and run
-  `pnpm test:run test/stress.test.ts`.
+- **Cross-platform notes:** Linux and Windows builds run headless (CI and remote build hosts). No tier needs a
+  special form on Windows now (WFX, I-12): the `DARTIFY_*` tier scripts set their variable through
+  `tools/tier.mjs`, a `node` launcher that runs the same command line in every shell; the checks that need a
+  Dart SDK find the executable behind a Flutter `.bat` shim (`tools/dart.ts`), and `test:browser` knows the
+  Chrome install locations on Windows. Text checks out with LF on every platform (`.gitattributes`), so the
+  suites that read fixtures as text need nothing special either.

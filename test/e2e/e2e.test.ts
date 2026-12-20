@@ -25,6 +25,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { Transpiler } from "../../src/transpiler";
 import { OutputTarget } from "../../src/engine/emitter/targets";
 import { WEB_PACKAGE_VERSION } from "../../src/engine/emitter/jsinterop/webTypes";
+import { dartExecutable } from "../../tools/dart";
 
 const ENABLED = process.env.DARTIFY_E2E === "1";
 
@@ -37,7 +38,7 @@ const LIBRARIES: Record<string, { files: string[]; jsRoot?: string }> = {
 };
 
 function run(command: string, args: string[], cwd: string): string {
-  return execFileSync(command, args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  return execFileSync(command === "dart" ? dartExecutable() : command, args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 }
 
 /** Each target's package: its dependency and where its programs live under `test/e2e/<lib>/`. */

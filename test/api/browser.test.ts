@@ -17,7 +17,16 @@ import { scratchDirectory } from "./fixtures";
  * touched.
  */
 
+/** The Chrome or Chromium executables of the platforms the tier runs on. */
 function findChrome(): string | undefined {
+  const programFiles = process.env.PROGRAMFILES ?? "C:\\Program Files";
+  const programFilesX86 = process.env["PROGRAMFILES(X86)"] ?? "C:\\Program Files (x86)";
+  const localAppData = process.env.LOCALAPPDATA;
+  const windows = [
+    ...(localAppData ? [join(localAppData, "Google", "Chrome", "Application", "chrome.exe")] : []),
+    join(programFiles, "Google", "Chrome", "Application", "chrome.exe"),
+    join(programFilesX86, "Google", "Chrome", "Application", "chrome.exe"),
+  ];
   const candidates = [
     process.env.DARTIFY_CHROME,
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -25,6 +34,7 @@ function findChrome(): string | undefined {
     "/usr/bin/google-chrome-stable",
     "/usr/bin/chromium",
     "/usr/bin/chromium-browser",
+    ...windows,
   ];
   return candidates.find((path): path is string => Boolean(path) && existsSync(path!));
 }

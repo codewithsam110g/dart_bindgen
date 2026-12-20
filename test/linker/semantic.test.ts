@@ -5,6 +5,7 @@ import { IRClass } from "../../src/ir/class";
 import { IRInterface } from "../../src/ir/interface";
 import { TypeKind } from "../../src/ir/type";
 import { Transpiler } from "../../src/transpiler";
+import { toCorePath } from "../../src/api/node";
 import { renderTestProject, withTestProject } from "./test-project";
 
 describe("Stage 4 parser identities", () => {
@@ -164,9 +165,9 @@ describe("Stage 4 parser identities", () => {
 
 describe("Stage 4 declaration semantics", () => {
   test("merges constructor companions and default interface values", async () => {
-    const file = resolve(
-      "def_files/legacy_tests/declaration_augmentation.d.ts",
-    );
+    // The symbol table keys files by their core spelling (`/` separators on every
+    // platform, I-12); the Transpiler normalises it for the disk.
+    const file = toCorePath(resolve("def_files/legacy_tests/declaration_augmentation.d.ts"));
     const { analysis, program } = await new Transpiler({
       files: [file],
     }).analyzeProgram();

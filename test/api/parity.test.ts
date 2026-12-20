@@ -182,8 +182,22 @@ describe.skipIf(!ENABLED)("the CLI prints and writes what 1.1.1 does", () => {
     return file;
   };
   // The CLI's own prose moved from "dartify" to "dart_bindgen" in the rename (D-38); generated files are compared as they are.
-  const normalize = (text: string, out: string) =>
-    text.split(out).join("<OUT>").split("dartify").join("dart_bindgen").replace(/Completed in \d+ms/g, "Completed in <ms>").replace(/\d+ ms/g, "<n> ms");
+  //
+  // On Windows the two CLIs spell the same paths differently: 1.1.1 printed
+  // `/`-separated paths out of its core-path layers and native ones elsewhere,
+  // while this CLI prints every path natively (I-13). A separator carries no
+  // meaning on Windows, so the compared text is normalised to `/` there and
+  // only there; on every other platform the text is compared as it is.
+  const normalize = (text: string, out: string) => {
+    const normalized = text
+      .split(out)
+      .join("<OUT>")
+      .split("dartify")
+      .join("dart_bindgen")
+      .replace(/Completed in \d+ms/g, "Completed in <ms>")
+      .replace(/\d+ ms/g, "<n> ms");
+    return process.platform === "win32" ? normalized.split("\\").join("/") : normalized;
+  };
 
   /**
    * Type roots default to `node_modules/@types` upward from the working

@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "fs";
 import { dirname, relative, resolve } from "path";
 import ts from "typescript";
 import { describe, expect, test } from "vitest";
+import { toCorePath } from "../../src/api/node";
 
 /**
  * API1-8: the CLI's one-shot mode is an outside user of the library. Starting
@@ -52,7 +53,8 @@ function localTarget(from: string, specifier: string): string | undefined {
   for (const candidate of [`${base}.ts`, `${base}/index.ts`, base]) {
     try {
       readFileSync(candidate);
-      return relative(resolve("."), candidate);
+      // The module lists read `/` separators on every platform (I-12).
+      return toCorePath(relative(resolve("."), candidate));
     } catch {
       /* try the next form */
     }
