@@ -15,13 +15,17 @@ import type {
   LinkSymbolResult,
 } from "./types";
 
-export function toPublicLinkReport(report: InternalLinkReport): LinkReport {
+export function toPublicLinkReport(
+  report: InternalLinkReport,
+  displayOf?: (path: string) => string,
+): LinkReport {
   const symbols: LinkSymbolResult[] = [...report.results].map(([fqn, result]) => ({
     fqn,
     state: result.state as LinkStateName,
     ...("failure" in result ? { failure: result.failure } : {}),
     ...("viaChain" in result ? { viaChain: result.viaChain } : {}),
   }));
+  const display = displayOf ?? ((path: string) => path);
   return {
     valid: report.valid,
     broken: report.broken,
@@ -31,7 +35,11 @@ export function toPublicLinkReport(report: InternalLinkReport): LinkReport {
     symbols,
     edges: report.edges,
     diagnostics: report.diagnostics,
-    moduleExportDiagnostics: report.moduleExportDiagnostics,
+    // A diagnostic names its file the way the user spelled it (I-09).
+    moduleExportDiagnostics: report.moduleExportDiagnostics.map((diagnostic) => ({
+      ...diagnostic,
+      file: display(diagnostic.file),
+    })),
   };
 }
 
@@ -59,6 +67,9 @@ export function collectDiagnostics(
   files: readonly RenderedFile[],
 ): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
+  // A diagnostic's file is named the way the user spelled it where there is
+  // one (I-09); a report built without an identity map names it as the core does.
+  const display = analysis.displayOf ?? ((path: string) => path);
 
   for (const failure of analysis.generation) {
     diagnostics.push({
@@ -98,7 +109,7 @@ export function collectDiagnostics(
         edge.resolution.kind === "missing"
           ? `"${edge.writtenName}" in ${edge.from} resolves to nothing (looked for ${edge.resolution.lookupFQN})`
           : `"${edge.writtenName}" in ${edge.from} is ambiguous (${edge.resolution.candidates.join(", ")})`,
-      file: sourceFileOfFQN(edge.from),
+      file: display(sourceFileOfFQN(edge.from)),
     });
   }
   for (const diagnostic of link.diagnostics) {
@@ -107,7 +118,7 @@ export function collectDiagnostics(
       phase: "link",
       code: diagnostic.code,
       message: `${diagnostic.ownerFQN} --${diagnostic.writtenName}: ${diagnostic.message}`,
-      file: sourceFileOfFQN(diagnostic.ownerFQN),
+      file: display(sourceFileOfFQN(diagnostic.ownerFQN)),
     });
   }
   for (const diagnostic of link.semantic.diagnostics) {
@@ -116,7 +127,7 @@ export function collectDiagnostics(
       phase: "semantic",
       code: diagnostic.code,
       message: diagnostic.message,
-      file: sourceFileOfFQN(diagnostic.ownerFQN),
+      file: display(sourceFileOfFQN(diagnostic.ownerFQN)),
     });
   }
   for (const diagnostic of link.moduleExportDiagnostics) {
@@ -125,7 +136,7 @@ export function collectDiagnostics(
       phase: "exports",
       code: diagnostic.code,
       message: diagnostic.message,
-      file: diagnostic.file,
+      file: display(diagnostic.file),
       line: diagnostic.line,
     });
   }

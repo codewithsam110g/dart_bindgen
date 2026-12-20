@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join, resolve } from "path";
 import { afterAll, describe, expect, test } from "vitest";
@@ -947,6 +947,103 @@ describe("watch mode equals a cold compilation after every edit", () => {
     write("a.d.ts", "export interface Foo { x: number; }\nexport type Id = string | null;\n");
     await expectEquivalent(await session.build([join(root, "a.d.ts")]), files, outDir, "object alias -> nullable primitive", undefined, "js_interop");
   }, timeout(60_000));
+
+  /**
+   * I-09: a symlinked input is read once, so a watch session over it behaves
+   * exactly like one over plain paths — every rebuild equals a cold build
+   * (D-16). Skipped with a reason where the platform cannot create symlinks.
+   */
+  const symlinkReason = (() => {
+    const probe = mkdtempSync(join(realpathSync(tmpdir()), "dartify-differential-symlink-probe-"));
+    roots.push(probe);
+    try {
+      mkdirSync(join(probe, "target"), { recursive: true });
+      symlinkSync(join(probe, "target"), join(probe, "link"));
+      return undefined;
+    } catch (error) {
+      return `the platform cannot create symlinks: ${(error as Error).message}`;
+    }
+  })();
+  test.skipIf(symlinkReason !== undefined)(
+    `symlinked inputs: watch equals a cold build after every edit${symlinkReason ? ` (skipped: ${symlinkReason})` : ""}`,
+    async () => {
+      const root = mkdtempSync(join(realpathSync(tmpdir()), "dartify-differential-symlink-"));
+      roots.push(root);
+      mkdirSync(join(root, "real"), { recursive: true });
+      cpSync(FIXTURE, join(root, "real"), { recursive: true });
+      symlinkSync(join(root, "real"), join(root, "link"));
+      const files = INPUTS.map((name) => join(root, "link", name));
+      const outDir = join(root, "out");
+      const session = new WatchSession({ files, outDir });
+
+      await expectEquivalent(await session.build(), files, outDir, "symlinked initial build");
+      // A contiguous prefix of the scripted edits, applied through the link.
+      for (const edit of EDITS.slice(0, 6)) {
+        const path = join(root, "link", edit.file);
+        expect(existsSync(path), edit.name).toBe(true);
+        writeFileSync(path, edit.apply(readFileSync(path, "utf8")));
+        const build = await session.build([path]);
+        await expectEquivalent(build, files, outDir, `symlinked: ${edit.name}`);
+      }
+    },
+    timeout(120_000),
+  );
+
+  /**
+   * I-09's shape in watch mode: the input references a sibling, the sibling
+   * references it back, and the input is given through a symlink. Before the
+   * fix the file was read under both spellings, so an edit refreshed one
+   * copy and left the other stale; every rebuild must still equal a cold
+   * build (D-16).
+   */
+  test.skipIf(symlinkReason !== undefined)(
+    `a symlinked reference pair: watch equals a cold build after an edit${symlinkReason ? ` (skipped: ${symlinkReason})` : ""}`,
+    async () => {
+      const root = mkdtempSync(join(realpathSync(tmpdir()), "dartify-differential-symlink-pair-"));
+      roots.push(root);
+      mkdirSync(join(root, "real"), { recursive: true });
+      writeFileSync(
+        join(root, "real/main.d.ts"),
+        `/// <reference types="./dep" />
+
+declare namespace App {
+  interface Image {
+    setSize(width: number): void;
+    bounds: { left: number };
+  }
+}
+`,
+      );
+      writeFileSync(
+        join(root, "real/dep.d.ts"),
+        `/// <reference types="./main" />
+
+declare namespace AppDep {
+  interface Marker {
+    tag: string;
+  }
+}
+`,
+      );
+      symlinkSync(join(root, "real"), join(root, "link"));
+      const files = [join(root, "link/main.d.ts")];
+      const outDir = join(root, "out");
+      const session = new WatchSession({ files, outDir });
+
+      await expectEquivalent(await session.build(), files, outDir, "reference-pair initial build");
+      const path = files[0];
+      writeFileSync(
+        path,
+        readFileSync(path, "utf8").replace("    setSize(width: number): void;\n", "    setSize(width: number): void;\n    extra: number;\n"),
+      );
+      const build = await session.build([path]);
+      await expectEquivalent(build, files, outDir, "reference-pair member added");
+      // One read of the file: the member is declared once, not doubled.
+      const dart = [...build.files.values()].map((file) => file.content).join("\n");
+      expect(dart.match(/setSize\(/g)).toHaveLength(1);
+    },
+    timeout(120_000),
+  );
 
   // ~15 s of cold three.js compilations: `pnpm test:incremental` and CI.
   test.skipIf(process.env.DARTIFY_INCREMENTAL !== "1")("three.js edit sequence", async () => {

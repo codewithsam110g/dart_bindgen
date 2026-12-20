@@ -120,6 +120,8 @@ export async function runGeneration(
         "",
         inputRoot,
         createBackend({ jsRoot: options.jsRoot, target: options.target }),
+        undefined,
+        run.displayOf,
       );
     }
 
@@ -140,7 +142,7 @@ export async function runGeneration(
         diagnostics: collectDiagnostics(analysis, failed ? [] : renderedFiles),
         reports: {
           resolution: analysis.resolution,
-          link: toPublicLinkReport(analysis.link),
+          link: toPublicLinkReport(analysis.link, analysis.displayOf),
         },
       },
       analysis,

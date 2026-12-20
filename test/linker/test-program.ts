@@ -1,4 +1,5 @@
 import { mkdtemp, mkdir, rm, writeFile } from "fs/promises";
+import { realpathSync } from "fs";
 import { tmpdir } from "os";
 import { basename, dirname, join } from "path";
 import { LinkedProgram } from "../../src/engine/phase/linkerPhase";
@@ -35,7 +36,10 @@ export async function withTestProgram<T>(
   options: TestProgramOptions,
   run: (program: TestProgram) => Promise<T> | T,
 ): Promise<T> {
-  const root = await mkdtemp(join(tmpdir(), "dartify-exports-"));
+  // Under the real path of the temp directory: a file's identity is its real
+  // path (I-09), and a symlinked tmpdir would make the paths the tests spell
+  // differ from them.
+  const root = await mkdtemp(join(realpathSync(tmpdir()), "dartify-exports-"));
   try {
     const files = new Map<string, string>();
     for (const [name, text] of Object.entries(sources)) {

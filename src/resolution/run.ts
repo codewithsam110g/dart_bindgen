@@ -17,6 +17,7 @@ import {
   DeclarationResolutionHost,
   ModuleFallbackAmbiguity,
 } from "./moduleHost";
+import { createFileIdentities, FileIdentities } from "./identities";
 
 /**
  * Root that output paths are made relative to.
@@ -73,6 +74,16 @@ export class ResolutionRun {
   private resolutionHost: DeclarationResolutionHost | undefined;
   private readonly expandInputs: ((entries: readonly string[]) => string[]) | undefined;
   private readonly moduleFallbackAmbiguities: ModuleFallbackAmbiguity[] = [];
+  private readonly realpath: ((path: string) => string) | undefined;
+  /** realpath answers, shared by every identity map of the run (I-09). */
+  private readonly canonicalCache = new Map<string, string>();
+  /**
+   * The identity of every file of the run (I-09): its canonical (real) path
+   * names it, the spelling the user gave displays it. Rebuilt on every
+   * categorization from the entries actually loaded, so a watch session whose
+   * entries are patterns records the files the patterns matched.
+   */
+  private identities: FileIdentities;
 
   constructor(
     private readonly files: readonly string[],
@@ -88,6 +99,16 @@ export class ResolutionRun {
     },
   ) {
     this.expandInputs = options.expandInputs;
+    const fileSystemOption = options.fileSystem;
+    this.realpath =
+      fileSystemOption.realpath === undefined
+        ? undefined
+        : (path: string) => fileSystemOption.realpath!(path);
+    this.identities = createFileIdentities(
+      files.map((file) => toForwardSlash(resolve(file))),
+      this.realpath,
+      this.canonicalCache,
+    );
     // One host for every file system: memory and disk share the project
     // configuration and the module resolution below.
     const fileSystem = toTsHost(options.fileSystem);
@@ -112,7 +133,9 @@ export class ResolutionRun {
           noEmit: true,
         },
         resolutionHost: (this.resolutionHost = createDeclarationResolutionHost(
-          files.map((file) => toForwardSlash(resolve(file))),
+          // The canonical spelling: a fallback resolves what the compiler
+          // will load, which reaches every file by its real path (I-09).
+          files.map((file) => this.identities.canonicalOf(toForwardSlash(resolve(file)))),
           {
             resolved: (fallback) => this.moduleFallbacks.push(fallback),
             ambiguous: (ambiguity) =>
@@ -122,6 +145,19 @@ export class ResolutionRun {
       });
     }
   }
+
+  /**
+   * The canonical identity of `path` (its real path when the file system can
+   * resolve symbolic links, the path itself otherwise), and the spelling that
+   * names it to the user (I-09). The watch session canonicalizes changed
+   * files with the first; reports and output paths use the second. Both are
+   * plain functions: they are handed to other phases as values.
+   */
+  public readonly canonicalOf = (path: string): string =>
+    this.identities.canonicalOf(toForwardSlash(path));
+
+  public readonly displayOf = (path: string): string =>
+    this.identities.displayOf(toForwardSlash(path));
 
   /**
    * Forgets every module lookup, found or not, so the next resolution looks
@@ -208,8 +244,16 @@ export class ResolutionRun {
     // Named files, never patterns: a path with glob characters in it is a
     // path. One that has vanished (a watch session) is skipped, as a pattern
     // that matches nothing is.
-    const addedSourceFiles = (this.expandInputs ? this.expandInputs(this.files) : this.files).flatMap((file) => {
-      const sourceFile = this.project.addSourceFileAtPathIfExists(file);
+    const entries = (this.expandInputs ? this.expandInputs(this.files) : this.files).map((file) =>
+      toForwardSlash(file),
+    );
+    // The identity map records the spellings actually loaded (I-09).
+    this.identities = createFileIdentities(entries, this.realpath, this.canonicalCache);
+    // Every file is added by its canonical (real) path: TypeScript resolves a
+    // reference or an import to the real path too, so the program holds one
+    // entry per file however the user spelled it, and the file is read once.
+    const addedSourceFiles = entries.flatMap((file) => {
+      const sourceFile = this.project.addSourceFileAtPathIfExists(this.identities.canonicalOf(file));
       return sourceFile ? [sourceFile] : [];
     });
     this.project.resolveSourceFileDependencies();
@@ -250,14 +294,15 @@ export class ResolutionRun {
   }
 
   /**
-   * Print a categorized summary of all resolved source files.
+   * Print a categorized summary of all resolved source files, each named by
+   * the spelling the user gave where there is one (I-09).
    */
   public printResolutionSummary(log: LogSink): void {
     for (const line of resolutionSummary(
       {
-        inputFiles: [...this.inputFiles.keys()],
-        packageDependencies: [...this.packageDepFiles.keys()],
-        stdlibFiles: [...this.stdlibFiles.keys()],
+        inputFiles: [...this.inputFiles.keys()].map((file) => this.displayOf(file)),
+        packageDependencies: [...this.packageDepFiles.keys()].map((file) => this.displayOf(file)),
+        stdlibFiles: [...this.stdlibFiles.keys()].map((file) => this.displayOf(file)),
       },
       this.files.length,
     )) {
@@ -374,7 +419,14 @@ export class ResolutionRun {
     );
   }
 
+  /**
+   * The run's resolution report. Files are keyed by their canonical identity
+   * internally; the report names them by the spelling the user gave where
+   * there is one (I-09), because this is what `-l` prints and what a caller
+   * reads.
+   */
   public buildResolutionReport(reuse?: ReadonlySet<string>): ResolutionReport {
+    const display = (path: string): string => this.displayOf(path);
     const fallbacks = [
       ...new Map(
         this.moduleFallbacks.map((fallback) => [
@@ -382,17 +434,29 @@ export class ResolutionRun {
           fallback,
         ]),
       ).values(),
-    ].sort((a, b) =>
-      `${a.file}\u0000${a.specifier}`.localeCompare(
-        `${b.file}\u0000${b.specifier}`,
-      ),
-    );
+    ]
+      .sort((a, b) =>
+        `${a.file}\u0000${a.specifier}`.localeCompare(
+          `${b.file}\u0000${b.specifier}`,
+        ),
+      )
+      .map((fallback) => ({
+        ...fallback,
+        file: display(fallback.file),
+        resolvedFile: display(fallback.resolvedFile),
+      }));
 
     return {
-      inputFiles: [...this.inputFiles.keys()].sort(),
-      packageDependencies: [...this.packageDepFiles.keys()].sort(),
-      stdlibFiles: [...this.stdlibFiles.keys()].sort(),
-      unresolved: this.detectUnresolvedDeps(reuse),
+      inputFiles: [...this.inputFiles.keys()].sort().map(display),
+      packageDependencies: [...this.packageDepFiles.keys()].sort().map(display),
+      stdlibFiles: [...this.stdlibFiles.keys()].sort().map(display),
+      unresolved: this.detectUnresolvedDeps(reuse).map((issue) => ({
+        ...issue,
+        file: display(issue.file),
+        ...(issue.candidates
+          ? { candidates: issue.candidates.map(display) }
+          : {}),
+      })),
       fallbacks,
     };
   }

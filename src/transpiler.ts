@@ -169,7 +169,14 @@ export class Transpiler {
       ? toCorePath(this.inputRoot)
       : resolvedInputRoot(analysis.resolution.inputFiles);
     const rendered = await this.guard(() =>
-      renderAllFiles(program, "", inputRoot, createBackend({ jsRoot: this.jsRoot, target: this.target })),
+      renderAllFiles(
+        program,
+        "",
+        inputRoot,
+        createBackend({ jsRoot: this.jsRoot, target: this.target }),
+        undefined,
+        analysis.displayOf,
+      ),
     );
     // The pipeline names outputs relative to the output directory; this
     // facade names them under it, as the CLI always did.

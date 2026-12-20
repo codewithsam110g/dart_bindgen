@@ -22,6 +22,12 @@ export interface AnalysisReport {
   /** Statements symbol generation could not process (`R-13`). */
   generation: GenerationDiagnostic[];
   link: LinkReport;
+  /**
+   * Names a file by the spelling the user gave where there is one (I-09).
+   * Set by `analyzeRun`; a hand-built report leaves it out and names files
+   * as the core does.
+   */
+  displayOf?: (path: string) => string;
 }
 
 export interface ProgramReport {
@@ -47,16 +53,21 @@ export async function analyzeRun(run: ResolutionRun, log?: LogSink): Promise<Pro
   const namespaceExports: NamespaceExports = new Map();
   const moduleExports: ModuleExportTable = new Map();
   const generation: GenerationDiagnostic[] = [];
+  // A failure line names the file the way the user spelled it (I-09).
+  const named = (diagnostic: GenerationDiagnostic): GenerationDiagnostic => ({
+    ...diagnostic,
+    file: run.displayOf(diagnostic.file),
+  });
   for (const [filePath, sourceFile] of [...run.inputFiles, ...run.packageDepFiles]) {
     generation.push(
-      ...syntacticDiagnosticsOf(sourceFile),
+      ...syntacticDiagnosticsOf(sourceFile).map(named),
       ...(await generateSymbols(
         filePath,
         sourceFile,
         symbolTable,
         namespaceExports,
         moduleExports,
-      )),
+      )).map(named),
     );
   }
 
@@ -73,7 +84,7 @@ export async function analyzeRun(run: ResolutionRun, log?: LogSink): Promise<Pro
     logLinkSummary(program.report, log);
   }
   return {
-    analysis: { resolution, generation, link: program.report },
+    analysis: { resolution, generation, link: program.report, displayOf: run.displayOf },
     program,
   };
 }
