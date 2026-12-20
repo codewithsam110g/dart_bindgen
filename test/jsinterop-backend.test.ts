@@ -467,4 +467,96 @@ describe("shapes from real packages (D-34)", () => {
     expect(ifaceDart).toContain("import 'dart:js_interop' as js_interop;");
     expect(ifaceDart).not.toMatch(/^import 'dart:js_interop';$/m);
   });
+
+  test("I-08: every `_N` name two supertypes share is restated, not only the key's first member", async () => {
+    const dart = await jsInterop(
+      [
+        "export interface CallLeft { ping(a: number): string; ping(a: string): string; }",
+        "export interface CallRight { ping(a: number): string; ping(a: string): string; }",
+        "export interface Caller extends CallLeft, CallRight {}",
+      ].join("\n"),
+    );
+    expect(dart).toContain(
+      [
+        "extension type Caller._(JSObject _$Caller) implements CallLeft, CallRight, JSObject {",
+        '  @JS("ping")',
+        "  external String ping_1(num a);",
+        '  @JS("ping")',
+        "  external String ping_2(String a);",
+        "}",
+      ].join("\n"),
+    );
+  });
+
+  test("I-08: a type declaring the key itself keeps the inherited `_N` siblings restated", async () => {
+    const dart = await jsInterop(
+      [
+        "export interface SizedLeft { setSize(w: number): string; setSize(w: number, h: number): string; }",
+        "export interface SizedRight { setSize(w: number): string; setSize(w: number, h: number): string; }",
+        "export declare class Widget implements SizedLeft, SizedRight { constructor(); setSize(w: number, h?: number): string; }",
+      ].join("\n"),
+    );
+    expect(dart).toContain(
+      [
+        '@JS("Widget")',
+        "extension type Widget._(JSObject _$Widget) implements SizedLeft, SizedRight, JSObject {",
+        "  external Widget();",
+        "  external String setSize(num w, [num? h]);",
+        '  @JS("setSize")',
+        "  external String setSize_1(num w);",
+        '  @JS("setSize")',
+        "  external String setSize_2(num w, num h);",
+        "}",
+      ].join("\n"),
+    );
+  });
+
+  test("I-08: siblings stay visible on a supertype that declares the plain key, and a type implementing both restates them", async () => {
+    const dart = await jsInterop(
+      [
+        "export interface Croppable { setTexture(key: string): string; setTexture(key: string, frame: number): string; }",
+        "export declare class Cropped implements Croppable { constructor(); setTexture(key: string, frame?: number): string; }",
+        "export interface Textured { setTexture(key: string): string; setTexture(key: string, frame: number): string; }",
+        "export declare class Carrier extends Cropped implements Textured {}",
+      ].join("\n"),
+    );
+    // Cropped declares its own setTexture; the inherited siblings are not its conflict to restate.
+    expect(dart).toContain(
+      [
+        "extension type Cropped._(JSObject _$Cropped) implements Croppable, JSObject {",
+        "  external Cropped();",
+        "  external String setTexture(String key, [num? frame]);",
+        "}",
+      ].join("\n"),
+    );
+    expect(dart).toContain(
+      [
+        "extension type Carrier._(JSObject _$Carrier) implements Cropped, Textured, JSObject {",
+        "  external Carrier();",
+        '  @JS("setTexture")',
+        "  external String setTexture_1(String key);",
+        '  @JS("setTexture")',
+        "  external String setTexture_2(String key, num frame);",
+        "}",
+      ].join("\n"),
+    );
+  });
+
+  test("I-08: a `call` method from two supertypes' call signatures is restated from the nearest", async () => {
+    const dart = await jsInterop(
+      [
+        "export interface FnLeft { (a: number): number; m(): void; }",
+        "export interface FnRight { (a: number): number; m(): void; }",
+        "export interface FnHolder extends FnLeft, FnRight {}",
+      ].join("\n"),
+    );
+    expect(dart).toContain(
+      [
+        "extension type FnHolder._(JSObject _$FnHolder) implements FnLeft, FnRight, JSObject {",
+        "  external void m();",
+        "  num call(num a) => globalContext.getProperty<JSObject>('Reflect'.toJS).callMethodVarArgs<JSNumber>('apply'.toJS, <JSAny?>[this, null, <JSAny?>[a.toJS].toJS]).toDartDouble;",
+        "}",
+      ].join("\n"),
+    );
+  });
 });
