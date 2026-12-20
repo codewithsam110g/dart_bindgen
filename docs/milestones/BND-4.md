@@ -1,6 +1,6 @@
 # BND-4 brief: hls.js, konva and jQuery, and a rebuild on the 2.0.0 candidate
 
-**Status:** Approved
+**Status:** Done (2026-12-20, bindings repository, one fix round)
 **Implementer:** a fresh agent on Qwen4 35B-A3B (local, through OpenCode).
 **Branch:** none in this repository. The work happens in a local clone of the bindings repository
 (`dart_bindgen-bindings`, public, `main` at `ae84f03`); the planner commits and pushes.
@@ -38,5 +38,12 @@ every library is rebuilt with the current `2.0.0` candidate (`dev`), so the arch
    libraries' runtime results.
 
 ## Planner rulings
+
+**2026-12-20, review of the report (Qwen4).** Accepted: hls.js and konva (with `--root-is-default`) and jQuery meet the
+bar with runtime tests against their real builds; chart.js's runtime test imports the entry; every library rebuilt
+byte-identically on the candidate, 12 unchanged and 7 changed for the reasons D-57 to D-60 give. Deviations accepted:
+the Apache-2.0 signature accepts the licence's own short-form notice (hls.js), the README line for the flag. Fix round 1
+(planner ruling): no revision bumps before the first release, so every package starts at revision 0 (CONTRIBUTING now
+says so), and the repository README's opening says it is public and unreleased. The repository offers 22 libraries.
 
 ## History
