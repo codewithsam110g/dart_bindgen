@@ -512,9 +512,10 @@ understand.
   rebuild: syntax errors (nothing is written while one stands), warnings, the
   link summary and, with `-lv`, the detailed records. Each rebuild writes the
   same files a cold run would (`pnpm test:incremental`, `pnpm bench`). An edit
-  to a file few others import rebuilds in about 30–110 ms on the bundled
+  to a file few others import rebuilds in about 10–50 ms on the bundled
   corpora; an edit to a file most of three.js imports (`Vector3.d.ts`) takes
-  about 0.5–0.7 s, against 2.2–2.3 s for a cold build (`pnpm bench`, HD-09).
+  about 0.25 s, against about 0.95 s for a cold build (default output,
+  `pnpm bench`, measured for `2.0.0`, HD-09).
 
 ### Coming from js_facade_gen
 
