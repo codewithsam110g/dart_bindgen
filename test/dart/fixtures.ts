@@ -77,6 +77,9 @@ export const FIXTURE_SETS: Record<string, string[]> = {
   // I-04: a declaration written with an initializer instead of a type annotation keeps the
   // checker's type instead of a bare dynamic; see def_files/synthetic/i04/README.md.
   i04: ["def_files/synthetic/i04/probe.d.ts"],
+  // Overloads named by their distinguishing literal (RS-32): every shape the OVL policy
+  // keys, converts, or falls back on, in both targets; see def_files/synthetic/ovl/overloads.d.ts.
+  ovl: ["def_files/synthetic/ovl/overloads.d.ts"],
 };
 
 /**

@@ -7,6 +7,7 @@ import { TypeTarget } from "../packagejs/program";
 import { typedefCycle } from "../packagejs/typedefs";
 import { blockComment, codeSpan, commentLines } from "../packagejs/text";
 import type { EmitContext } from "../packagejs/types";
+import type { OverloadNaming } from "./overloads";
 import { WEB_TYPES } from "./webTypes";
 import { renderJSDate } from "./support";
 
@@ -40,6 +41,12 @@ export interface JsEmitContext extends EmitContext {
   needs: { unsafe: boolean };
   /** Alias FQNs currently being probed by `aliasLowering`, guarding against cyclic recursion. */
   visitingAliases?: ReadonlySet<string>;
+  /**
+   * The run's literal-keyed overload naming (RS-32): one instance per render,
+   * shared by every library of it, so a restated member carries the name its
+   * declaring type gave it.
+   */
+  overloads?: OverloadNaming;
 }
 
 export interface Emitted {

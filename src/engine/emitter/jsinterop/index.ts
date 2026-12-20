@@ -30,6 +30,7 @@ import {
   emitVariable,
 } from "./declarations";
 import { JS_INTEROP_CORE_NAMES } from "./names";
+import { OverloadNaming } from "./overloads";
 import { renderSupportLibrary, SUPPORT_PUBLIC_NAMES, supportExports } from "./support";
 import { emitTypeParams, JS_INTEROP, JS_INTEROP_UNSAFE, JsEmitContext, jsMapping } from "./types";
 
@@ -145,6 +146,10 @@ export function createJsInteropBackend(options: JsInteropOptions = {}): Backend 
         hasJsInteropHostMapping,
       );
       const routes = planRoutes(inputs[0].program, options.jsRoot);
+      // One literal-keyed overload naming per render, shared by every library
+      // of it: a restated member carries the name its declaring type gave it
+      // (RS-32). A watch rebuild links a new program and gets a fresh one.
+      const overloads = new OverloadNaming();
       const drafts = new Map<string, LibraryDraft>();
       for (const input of inputs) {
         const cached = session?.cache.get(input.sourceFile) as LibraryDraft | undefined;
@@ -153,7 +158,7 @@ export function createJsInteropBackend(options: JsInteropOptions = {}): Backend 
           !session!.dirty.has(input.sourceFile) &&
           !cached.volatile &&
           cached.routeKey === exportKeyOf(input, index, routes);
-        const draft = reusable ? cached : renderLibrary(input, index, options, routes);
+        const draft = reusable ? cached : renderLibrary(input, index, options, routes, overloads);
         session?.cache.set(input.sourceFile, draft);
         drafts.set(input.sourceFile, draft);
       }
@@ -194,7 +199,7 @@ export function createJsInteropBackend(options: JsInteropOptions = {}): Backend 
   };
 }
 
-function renderLibrary(input: LibraryInput, index: ProgramIndex, options: JsInteropOptions, routes: RoutePlan): LibraryDraft {
+function renderLibrary(input: LibraryInput, index: ProgramIndex, options: JsInteropOptions, routes: RoutePlan, overloads: OverloadNaming): LibraryDraft {
   const plan = new LibraryPlan(input.outputPath, JS_INTEROP_CORE_NAMES, WHOLE_IMPORTS, true);
   const root = umdRootOf(input.program, input.sourceFile) ?? options.jsRoot;
   const context: JsEmitContext = {
@@ -205,6 +210,7 @@ function renderLibrary(input: LibraryInput, index: ProgramIndex, options: JsInte
     outputPath: input.outputPath,
     routes,
     needs: { unsafe: false },
+    overloads,
     ...(root ? { jsRoot: root } : {}),
     ...(input.supportPath ? { shared: { path: input.supportPath, used: new Set<string>() } } : {}),
   };
@@ -354,8 +360,12 @@ function emitFacet(facet: SymbolFacet, context: JsEmitContext, fqn: string): Emi
   if (facet.ir.modifiers.isAnonymousDefault) return emitAnonymousDefault(facet);
   if (context.index.isOwningAlias(facet)) return { lines: [], diagnostics: [] };
   const owner = context.index.aliasOwnerOf(fqn);
-  const resolvedName = context.index.dartNameOf(owner ?? facet);
-  if (owner || resolvedName !== (facet.ir.dartName ?? facet.ir.name)) {
+  // A literal-keyed top-level overload carries its keyed name (RS-32); the
+  // facet copy keeps the shared IR untouched, so package:js names are not read.
+  const keyed =
+    facet.ir.kind === IRDeclKind.Function ? context.overloads?.topLevelNameOf(facet, fqn, context) : undefined;
+  const resolvedName = keyed ?? context.index.dartNameOf(owner ?? facet);
+  if (owner || keyed !== undefined || resolvedName !== (facet.ir.dartName ?? facet.ir.name)) {
     facet = {
       ...facet,
       ir: {
