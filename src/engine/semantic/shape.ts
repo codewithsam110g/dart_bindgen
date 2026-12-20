@@ -9,6 +9,7 @@ const EXCLUDED_KEYS = new Set([
   "resolvedFQN",
   "resolvedDartName",
   "aliasName",
+  "aliasFile",
 ]);
 
 const UNORDERED_ARRAY_KEYS = new Set([

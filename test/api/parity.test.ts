@@ -62,6 +62,26 @@ function tree(directory: string): Record<string, string> {
 
 const filesOf = (result: GenerateResult) => Object.fromEntries(result.files.map((file) => [file.path, file.content]));
 
+/**
+ * Where `package:js` output may differ from 1.1.1's (D-44, D-48, PJS-5): a reviewed allow-list, one entry per
+ * generated file, with the root cause that changed it. `dart:js_interop` output may not differ anywhere, and an
+ * unlisted `package:js` difference still fails; so does an entry whose file no longer differs.
+ */
+interface AllowedDifference {
+  set: string;
+  path: string;
+  cause: string;
+}
+
+function allowedDifferences(): AllowedDifference[] {
+  const text = readFileSync(resolve("test/api/parity-allowlist.json"), "utf-8");
+  return (JSON.parse(text) as { "package:js": AllowedDifference[] })["package:js"];
+}
+
+function differingPaths(actual: Record<string, string>, expected: Record<string, string>): string[] {
+  return [...new Set([...Object.keys(actual), ...Object.keys(expected)])].filter((path) => actual[path] !== expected[path]).sort();
+}
+
 describe.skipIf(!ENABLED)("the published 1.1.1 is the reference", () => {
   test("is installed", () => {
     const { version } = JSON.parse(readFileSync(resolve("node_modules/dart_bindgen_1_1_1/package.json"), "utf-8"));
@@ -92,7 +112,13 @@ describe.skipIf(!ENABLED)("generated files equal 1.1.1's", () => {
     expect(result.ok).toBe(true);
     const expected = mapped(tree(out));
     expect(Object.keys(expected).length).toBeGreaterThan(0);
-    expect(filesOf(result)).toEqual(expected);
+    if (target === "package:js") {
+      const allowed = allowedDifferences().filter((entry) => entry.set === name).map((entry) => entry.path).sort();
+      // The files that differ are exactly the ones listed; the others equal 1.1.1's byte for byte.
+      expect(differingPaths(filesOf(result), expected)).toEqual(allowed);
+    } else {
+      expect(filesOf(result)).toEqual(expected);
+    }
     for (const file of result.files) expect(file.content.includes("dartify"), file.path).toBe(false);
   }
 

@@ -513,6 +513,43 @@ reference is wrong at run time or less safe; each departure is recorded
   with `JSDate` at the interop boundary and converting with `toDateTime()` /
   `JSDate.fromDateTime` ([details](#the-javascript-date)).
 
+**What `2.0.0` changed in `package:js` output for real packages.** js_facade_gen
+output, and `package:js` output up to `1.1.1`, fails `dart analyze` on many
+real libraries (9 of 26 widely used npm packages compiled); from `2.0.0` all 26
+compile under dart2js with no analyzer error, and output that compiled before
+is byte-identical. The classes, members, parameters and names you call are the
+ones you called; the changes are where Dart's class rules forbid what
+TypeScript allows, each marked in the output with a comment and a diagnostic
+(`dart_bindgen -lv` lists them):
+
+- A **supertype is left out** when Dart cannot keep it: a method against a
+  property of one name (`HERITAGE_KIND_CONFLICT`), a type that would inherit
+  from itself (`HERITAGE_CYCLE`), one generic type with two sets of type
+  arguments (`HERITAGE_GENERIC_CONFLICT`), a class both extended and implemented
+  (`HERITAGE_DUPLICATE`), signatures Dart cannot unify
+  (`HERITAGE_MEMBER_CONFLICT`), and a structural-conformance edge its
+  superclass cannot carry `covariant` for (`HERITAGE_SHAPE_DROPPED`). Every
+  member keeps its name and signature, but a value of the type is no longer
+  assignable to the supertype that was left out.
+- A **type argument is the parameter's bound** where Dart cannot prove it is
+  within it (`BOUND_WIDENED`): `Container<string | number>` where the parameter
+  is bounded by a class is `Container<Bound /* TypeScript: string | number */>`.
+- A member whose name is the other kind in the class it extends is renamed
+  `JS$name` (`MEMBER_KIND_CONFLICT`), and an instance member named `dynamic` is
+  `JS$dynamic`.
+- An override takes every positional parameter of what it overrides, a rest
+  parameter counting as five optional ones, and a method that implements a
+  function-typed property keeps its own return type. Where a member's type is
+  not the one TypeScript declared (an optional member over a required one is
+  non-null, a parameter required in TypeScript is optional), a doc comment says
+  what TypeScript declared:
+  ``/// TypeScript: `width?: number`; non-null here because the overridden member `Parent.width` is.``
+- A class restates, under the plain name, a member of an interface it
+  implements that its overloads (`m_1`, `m_2`) do not provide; a getter below its
+  inherited setter's type gets a setter of the getter's type.
+- Import prefixes avoid Dart's built-in identifiers and a member or parameter
+  named like them where they are used; prefixes that compile keep their names.
+
 Constructors TypeScript forbids, constructor-only interfaces and assertion
 functions are not among js_facade_gen's reference cases; what dart_bindgen generates
 for them, and the other improvements, is described under "What the compiler
@@ -548,6 +585,18 @@ Implementation code is out of scope.
 - **Unmapped lib augmentations:** augmenting a TypeScript lib type with no Dart
   SDK mapping (such as `Math`) emits a standalone merged class containing only
   the project's added members.
+- **Supertypes left out and type arguments widened:** where Dart's class rules
+  forbid what TypeScript allows (see "Coming from js_facade_gen"), a supertype is
+  left out or a type argument is its parameter's bound. Nothing a caller invokes
+  changes, but assigning such a value to the supertype that was left out is a
+  Dart type error; the diagnostics name each one.
+- **Platform classes with a clashing member:** only `EventTarget`'s members
+  (`on`, `addEventListener`, `removeEventListener`, `dispatchEvent`) are known
+  to the rule that leaves out a supertype whose member is the other kind; a type
+  that clashes with another `dart:html` class's members is not detected.
+- **Initialized members:** a member declared with an initializer
+  (`readonly label = "x";`) is typed `dynamic` (`I-04`); where a supertype
+  declares it, the class restates it with the supertype's type.
 
 ## Use as a library
 

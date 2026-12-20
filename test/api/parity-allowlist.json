@@ -1,0 +1,65 @@
+{
+  "comment": "package:js files that differ from dart_bindgen@1.1.1, with the D-48 rule that changed them (PJS-5). Read by test/api/parity.test.ts; js_interop output has no list. Every other file of every corpus, the conformance cases and the CLI lines equal 1.1.1's byte for byte.",
+  "package:js": [
+    {
+      "set": "pjs",
+      "path": "covariant.dart",
+      "cause": "D-48 rule 3: no `covariant` on a member of the class's extension"
+    },
+    {
+      "set": "pjs",
+      "path": "kinds.dart",
+      "cause": "D-48 rule 1: a supertype that brings the other member kind is left out, the extends-class clash is renamed, the override chain compares like kinds (I-05)"
+    },
+    {
+      "set": "pjs",
+      "path": "heritage.dart",
+      "cause": "D-48 rule 2: supertypes that reach the type, a second set of type arguments, the extended class implemented, and Array heritage that clashes with List"
+    },
+    {
+      "set": "pjs",
+      "path": "overrides.dart",
+      "cause": "D-48 rule 4: an override accepts every position of the overridden emitted forms"
+    },
+    {
+      "set": "pjs",
+      "path": "shapes.dart",
+      "cause": "D-48 rule 5: structural-conformance edges keep `covariant`; an edge a superclass cannot carry is left out"
+    },
+    {
+      "set": "pjs",
+      "path": "bounds.dart",
+      "cause": "D-48 rule 6: alias heritage resolved, a type argument widened to its bound, an enum bound a comment, raw clauses checked against bounds"
+    },
+    {
+      "set": "pjs",
+      "path": "required.dart",
+      "cause": "D-48 rule 9: members a supertype requires restated, partner setters, supertypes whose members Dart cannot unify"
+    },
+    {
+      "set": "pjs",
+      "path": "names.dart",
+      "cause": "D-48 rule 10: a member named dynamic is JS$dynamic"
+    },
+    {
+      "set": "pjs_calls",
+      "path": "calls.dart",
+      "cause": "D-48 rule 9: two supertypes with call signatures Dart cannot unify"
+    },
+    {
+      "set": "pjs_prefixes",
+      "path": "main.dart",
+      "cause": "D-48 rule 7: import prefixes avoid built-in identifiers and names declared where they are used"
+    },
+    {
+      "set": "pjs_leak",
+      "path": "b.dart",
+      "cause": "D-48 rule 8: a minted typedef another library borrows is imported from the library that wrote it"
+    },
+    {
+      "set": "pjs_runtime",
+      "path": "probe.dart",
+      "cause": "D-48 rules 1, 9 and 10: the shapes of the runtime probe"
+    }
+  ]
+}

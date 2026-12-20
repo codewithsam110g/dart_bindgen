@@ -363,6 +363,18 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
     expect(stdout).toBe(readFileSync(resolve("def_files/synthetic/runtime/main.expected"), "utf8"));
   }, 600_000);
 
+  test("dart2js binds what D-48's changes emit (PJS)", () => {
+    // A member named `dynamic` bound as `JS$dynamic`, a method kept a method beside the function-typed property it
+    // implements (and its return type its own under a subclass, I-05), an overload's plain name restated by the class
+    // so a call through the interface binds it, and a partner setter that writes the key.
+    mkdirSync(join(root, "web"), { recursive: true });
+    copyFileSync(resolve("def_files/synthetic/pjs/runtime/main.dart"), join(root, "web", "pjs_main.dart"));
+    copyFileSync(resolve("def_files/synthetic/pjs/runtime/probe.js"), join(root, "pjs_probe.js"));
+    run("dart", ["compile", "js", "-o", "pjs_out.js", "web/pjs_main.dart"], root);
+    writeFileSync(join(root, "pjs_run.cjs"), 'require("./pjs_probe.js");\nrequire("./pjs_out.js");\n');
+    expect(run("node", ["pjs_run.cjs"], root)).toBe(readFileSync(resolve("def_files/synthetic/pjs/runtime/main.expected"), "utf8"));
+  }, 600_000);
+
   test("dart2js binds every name HG-6 allocates to the key JavaScript uses", () => {
     // Object member names (CA-04), members named like their owner (CA-05), one property per key (PLN-008),
     // a method named `call` (PLN-012), parameters after expansion (DAR-005), override arity through two

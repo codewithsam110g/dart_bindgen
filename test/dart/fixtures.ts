@@ -58,7 +58,29 @@ export const FIXTURE_SETS: Record<string, string[]> = {
     ...["members", "params", "heritage", "aliases", "anon"].map((name) => `def_files/synthetic/names/${name}.d.ts`),
     ...["one", "two"].map((name) => `def_files/synthetic/names/libname/${name}/index.d.ts`),
   ],
+  // The root causes of the package:js output on real packages (D-48, PJS): one small input per cause, each shown
+  // failing `dart analyze` before its fix; see def_files/synthetic/pjs/README.md.
+  pjs: [
+    "covariant",
+    "kinds",
+    "heritage",
+    "overrides",
+    "shapes",
+    "bounds",
+    "required",
+    "names",
+  ].map((name) => `def_files/synthetic/pjs/${name}.d.ts`),
+  pjs_calls: ["def_files/synthetic/pjs/calls.d.ts"],
+  pjs_prefixes: ["main", "node", "static"].map((name) => `def_files/synthetic/pjs/prefixes/${name}.d.ts`),
+  pjs_leak: ["a", "b"].map((name) => `def_files/synthetic/pjs/leak/${name}.d.ts`),
+  pjs_runtime: ["def_files/synthetic/pjs/runtime/probe.d.ts"],
 };
+
+/**
+ * Sets only the `package:js` gate runs: their input has a shape `dart:js_interop` output is rejected for, which no
+ * change to the `package:js` output can fix (and the brief that wrote them may not change `dart:js_interop` output).
+ */
+export const PACKAGE_JS_ONLY: ReadonlySet<string> = new Set(["pjs_calls"]);
 
 /** `--js-root` per set: three's typings are ES modules; its browser global is THREE. */
 export const JS_ROOTS: Record<string, string> = { three: "THREE", exports: "Root", ambient_rooted: "PKG" };

@@ -23,7 +23,7 @@ import {
   emitTypeAlias,
   emitVariable,
 } from "./declarations";
-import { isJsPropertyPath, jsPath } from "./declarations";
+import { declaredMemberNames, isJsPropertyPath, jsPath, NOMINAL } from "./declarations";
 import { LibraryPlan, siblingUri } from "./library";
 import { EXPORTS_MARKER, IMPORT_CLOSE, IMPORT_OPEN, IMPORT_SEP, SUPPORT_CLOSE, SUPPORT_OPEN } from "./markers";
 import { ProgramIndex, sdkAugmentation } from "./program";
@@ -218,7 +218,7 @@ function renderLibrary(
   options: PackageJsOptions,
   routes: RoutePlan,
 ): LibraryDraft {
-  const plan = new LibraryPlan(input.outputPath);
+  const plan = new LibraryPlan(input.outputPath, undefined, undefined, "declared");
   const root = umdRootOf(input.program, input.sourceFile) ?? options.jsRoot;
   const context: EmitContext = {
     plan,
@@ -227,6 +227,8 @@ function renderLibrary(
     scope: new Map(),
     outputPath: input.outputPath,
     routes,
+    nominal: NOMINAL,
+    notes: [],
     ...(root ? { jsRoot: root } : {}),
     ...(input.supportPath ? { shared: { path: input.supportPath, used: new Set<string>() } } : {}),
   };
@@ -254,8 +256,14 @@ function renderLibrary(
       const bound = jsPath(facet, { ...context, currentFQN: symbol.fqn });
       unrouted.set(symbol.fqn, `${facet.ir.name} (${bound})`);
     }
+    context.notes!.length = 0;
     try {
       emitted = emitFacet(facet, context, symbol.fqn);
+      // What lowering a type found, and no line of the declaration says (D-09): once each.
+      for (const message of new Set(context.notes!.map((note) => `${note.code}\u0000${note.message}`))) {
+        const [code, text] = message.split("\u0000");
+        emitted.diagnostics.push({ code: code as "BOUND_WIDENED", name: facet.ir.name, message: `${facet.ir.name}: ${text}` });
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       emitted = {
@@ -269,6 +277,7 @@ function renderLibrary(
         message,
       });
     }
+    plan.noteDeclaration(emitted.lines, declaredMemberNames(facet.ir));
     for (const line of emitted.lines) declareTopLevel(plan, line);
     if (emitted.lines.length > 0) body.push(...emitted.lines, "");
     for (const diagnostic of emitted.diagnostics) {

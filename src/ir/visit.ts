@@ -24,6 +24,7 @@ const LEAF_KEYS: ReadonlySet<string> = new Set([
   "literalValue",
   "unsupportedReason",
   "aliasName",
+  "aliasFile",
 ]);
 
 /** Visits every IRType in a declaration, including nested type members. */
