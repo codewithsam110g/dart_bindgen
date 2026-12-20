@@ -2,8 +2,8 @@
 
 **Status:** Done (2026-12-20, committed locally in `dart_bindgen-bindings` as `ec13eb3`; no remote yet, D-52)
 **Implementer:** a fresh `implementer` (Sonnet 5.5, its agent default): the brief turns a security bar into a design.
-**Branch:** none in this repository. The work happens in a new local repository at
-`/Users/ssrk/Projects/dart_bindgen-bindings` (the planner creates it empty, on branch `main`; D-52: local first).
+**Branch:** none in this repository. The work happens in a new local repository,
+`dart_bindgen-bindings` (the planner creates it empty, on branch `main`; D-52: local first).
 **Decisions:** **D-47**, **D-52**, D-40, D-43, D-45, D-46, D-51, D-14. Read each entry in `docs/decisions-log.md`
 (`### D-NN`).
 **Read first:** `docs/process.md`, `docs/decisions.md`, this brief, the log entries above, `README.md` ("Use as a

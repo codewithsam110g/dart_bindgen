@@ -5,10 +5,11 @@ import { basename, dirname, join } from "path";
 import { LinkedProgram } from "../../src/engine/phase/linkerPhase";
 import { OutputTarget } from "../../src/engine/emitter/targets";
 import { RenderReport, Transpiler } from "../../src/transpiler";
+import { toCorePath } from "../../src/api/node";
 
 export interface TestProgram {
   root: string;
-  /** Absolute path by the relative name the source was written under. */
+  /** Absolute path by the relative name the source was written under — a core path, the FQNs' own form. */
   files: Map<string, string>;
   /** The linked program of the files named in `inputs`. */
   program: LinkedProgram;
@@ -42,14 +43,19 @@ export async function withTestProgram<T>(
   const root = await mkdtemp(join(realpathSync(tmpdir()), "dartify-exports-"));
   try {
     const files = new Map<string, string>();
+    const natives = new Map<string, string>();
     for (const [name, text] of Object.entries(sources)) {
       const file = join(root, name);
       await mkdir(dirname(file), { recursive: true });
       await writeFile(file, text, "utf8");
-      files.set(name, file);
+      // The map holds core paths: the tests build FQNs and export entries from
+      // them, and the core keys everything by `/` separators whatever the
+      // platform's native ones are (I-12). The Transpiler gets the native ones.
+      files.set(name, toCorePath(file));
+      natives.set(name, file);
     }
     const inputs = (options.inputs ?? [...files.keys()]).map((name) => {
-      const file = files.get(name);
+      const file = natives.get(name);
       if (!file) throw new Error(`unknown input ${name}`);
       return file;
     });

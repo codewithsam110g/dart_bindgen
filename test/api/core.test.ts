@@ -1,6 +1,6 @@
 import { spawnSync } from "child_process";
 import { readFileSync, writeFileSync } from "fs";
-import { join, resolve } from "path";
+import { join, parse, resolve } from "path";
 import { createContext, runInContext } from "vm";
 import * as esbuild from "esbuild";
 import ts from "typescript";
@@ -32,11 +32,14 @@ describe("the core typechecks without Node's types", () => {
   test("and the check would fail on Node's globals and built-ins (a control)", () => {
     const dir = scratchDirectory();
     writeFileSync(join(dir, "probe.ts"), 'import { readFileSync } from "fs";\nexport const here = process.cwd() + Buffer.from("x");\nexport { readFileSync };\n');
+    // The probe lies outside the repository, so the base `rootDir` would refuse
+    // it; the root of the drive both files sit on covers them on every platform
+    // (`/` is not a Windows root — it reads as "not under 'rootDir'", I-12).
     writeFileSync(
       join(dir, "tsconfig.json"),
       JSON.stringify({
         extends: resolve("tsconfig.core.json"),
-        compilerOptions: { rootDir: "/" },
+        compilerOptions: { rootDir: parse(dir).root },
         files: [ENTRY, join(dir, "probe.ts")],
       }),
     );

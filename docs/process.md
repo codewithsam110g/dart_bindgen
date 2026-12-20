@@ -101,7 +101,7 @@ P8. Coding style: strict TypeScript, two-space indentation, ESM imports, path al
 
 ## Data
 
-dart_bindgen handles no private data. `def_files/` (1,744 `.d.ts` files: h3, Leaflet, three.js, js_facade_gen fixtures,
+dart_bindgen handles no private data. `def_files/` (1,746 `.d.ts` files: h3, Leaflet, three.js, js_facade_gen fixtures,
 synthetic probes) is third-party or hand-written fixture data, tracked in git and not shipped to npm (`package.json`
 `files` is `dist` only). Generated output goes to the git-ignored `output/`. Never commit secrets, npm tokens or
 machine-local paths; outside-audit run artifacts stay in the git-ignored `/audit/`.
@@ -173,13 +173,13 @@ the amount of code it writes.
   and its run in a context without Node globals, memory-equals-disk, and building, packing and using the package
   (`npm pack` must be on `PATH`).
 - **Current gate counts** (re-measured at every milestone close; drift is a finding — `CA-21`; last measured
-  2026-12-20, `2.0.0` `OVL` merge; the stress figures re-measured by `STR` the same day): suite 1,156 passed /
+  2026-12-20, `2.0.0` `WFX` merge; the stress figures re-measured by `STR` the same day): suite 1,156 passed /
   139 skipped (`test/cli.test.ts` bundles the CLI into the git-ignored `output/` and spawns it, ~1 s; the skips are the
   opt-in tiers run by their own commands: Dart gate 37 [16 package:js + 21 js_interop incl. dart2wasm & Wasm runtime
   probe], e2e 6 [3 per target], S2 2, S3 2, stress 2, parity 87, browser 2 [the Chrome run, and the check that Chrome exists where CI asks for it], the three.js watch sequence 1; the unreadable-file test also skips
   when run as root); e2e 6/6; incremental 39/39; S2 2/2; S3 2/2; S4 54/54; S5 fixture 3/3; Dart gate 37/37; conformance
   67/90 parity + 16 improved + 2 differ + 5 out of scope; h3 golden 63/63; stress
-  1,744/1,744 files in each target (one run per file per target; 728 empty outputs per target, barrels and
+  1,746/1,746 files in each target (one run per file per target; 728 empty outputs per target, barrels and
   comment-only files; 0 `EMIT_ERROR` in either; backend notes, which `transpileFromString` returns in `errors` and the
   tier counts by code instead of failing on — `package:js` 2,275: `AUGMENTATION_MEMBER_UNSUPPORTED` 1,241,
   `HERITAGE_DROPPED` 866, `BOUND_WIDENED` 76, `CONSTRUCT_SIGNATURE_UNSUPPORTED` 46, `HERITAGE_KIND_CONFLICT` 11,
@@ -204,6 +204,9 @@ the amount of code it writes.
   `readme` (the library examples), `format` (`formatReport`: its lines equal the `log` callback's and the watch session's), `cli-boundary` (the CLI's one-shot mode imports only the two entries) · `test:parity`
   (opt-in: every corpus in both targets and 19 CLI command lines against `dart_bindgen@1.1.1`, the pinned dev
   dependency `dart_bindgen_1_1_1`) · `test:browser` (opt-in: headless Chrome, throwaway profile, output equals Node's).
-- **Cross-platform notes:** Linux and Windows builds run headless (CI and remote build hosts). On Windows,
-  `test:stress`'s inline `DARTIFY_STRESS=1` is POSIX syntax: set the variable separately and run
-  `pnpm test:run test/stress.test.ts`.
+- **Cross-platform notes:** Linux and Windows builds run headless (CI and remote build hosts). No tier needs a
+  special form on Windows now (WFX, I-12): the `DARTIFY_*` tier scripts set their variable through
+  `tools/tier.mjs`, a `node` launcher that runs the same command line in every shell; the checks that need a
+  Dart SDK find the executable behind a Flutter `.bat` shim (`tools/dart.ts`), and `test:browser` knows the
+  Chrome install locations on Windows. Text checks out with LF on every platform (`.gitattributes`), so the
+  suites that read fixtures as text need nothing special either.

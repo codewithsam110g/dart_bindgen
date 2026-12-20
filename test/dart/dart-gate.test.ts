@@ -25,6 +25,7 @@ import { Transpiler } from "../../src/transpiler";
 import { runAllCases } from "../conformance/run";
 import { FILE_NAMES, hostileFiles } from "./hostile-text";
 import { checkRegistry } from "../../tools/browserTypes";
+import { dartExecutable, machineFields } from "../../tools/dart";
 import { FIXTURE_SETS, JS_ROOTS } from "./fixtures";
 
 export { FIXTURE_SETS };
@@ -72,7 +73,7 @@ function matrixProgram(): string {
 type Census = Record<string, Record<string, number>>;
 
 function run(command: string, args: string[], cwd: string, env?: Record<string, string>): string {
-  return execFileSync(command, args, {
+  return execFileSync(command === "dart" ? dartExecutable() : command, args, {
     cwd,
     ...(env ? { env: { ...process.env, ...env } } : {}),
     encoding: "utf8",
@@ -222,8 +223,8 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
       [...Object.keys(FIXTURE_SETS), "conformance", "consumers", "generic_consumers"].map((set) => [set, {}]),
     );
     for (const line of output.split("\n")) {
-      const fields = line.split("|");
-      if (fields.length < 8) continue;
+      const fields = machineFields(line);
+      if (!fields) continue;
       const [severity, , code, file] = fields;
       const relative = file.split(`${sep}lib${sep}`)[1] ?? file;
       const set = relative.split(sep)[0];
@@ -250,8 +251,8 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
     expect(output).not.toMatch(/unexpected error|Internal error/i);
     const census: Census = Object.fromEntries(Object.values(TEXT_SETS).map((set) => [set, {}]));
     for (const line of output.split("\n")) {
-      const fields = line.split("|");
-      if (fields.length < 8) continue;
+      const fields = machineFields(line);
+      if (!fields) continue;
       const [severity, , code, file] = fields;
       const set = (file.split(`${sep}lib${sep}`)[1] ?? file).split(sep)[0] as keyof typeof TEXT_SETS;
       const key = `${severity} ${code}`;
@@ -283,8 +284,8 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
     expect(output).not.toMatch(/unexpected error|Internal error/i);
     const codes: Record<string, string[]> = {};
     for (const line of output.split("\n")) {
-      const fields = line.split("|");
-      if (fields.length < 8) continue;
+      const fields = machineFields(line);
+      if (!fields) continue;
       const [severity, , code, file] = fields;
       if (severity === "INFO") continue;
       (codes[file.split(sep).pop()!] ??= []).push(`${severity} ${code}`);
@@ -418,8 +419,8 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
     }
     const codes: Record<string, string[]> = {};
     for (const line of output.split("\n")) {
-      const fields = line.split("|");
-      if (fields.length < 8) continue;
+      const fields = machineFields(line);
+      if (!fields) continue;
       const [severity, , code, file] = fields;
       if (severity === "INFO") continue;
       (codes[file.split(sep).pop()!] ??= []).push(`${severity} ${code}`);
@@ -456,8 +457,8 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
     }
     const codes: Record<string, string[]> = {};
     for (const line of output.split("\n")) {
-      const fields = line.split("|");
-      if (fields.length < 8) continue;
+      const fields = machineFields(line);
+      if (!fields) continue;
       const [severity, , code, file, lineNumber] = fields;
       if (severity === "INFO") continue;
       (codes[file.split(sep).pop()!] ??= []).push(`${lineNumber} ${severity} ${code}`);

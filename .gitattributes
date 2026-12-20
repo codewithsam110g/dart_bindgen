@@ -1,0 +1,7 @@
+# Check out text files with LF on every platform.
+#
+# The tests read fixtures, expected outputs and the conformance corpus as text
+# and apply edits built with `\n`; a CRLF checkout (`core.autocrlf=true`, the
+# Windows default) broke them (I-12). Generated output and the fixtures are LF
+# everywhere; no tracked file is binary.
+* text=auto eol=lf

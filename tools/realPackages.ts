@@ -17,11 +17,12 @@
 import { execFileSync } from "child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { homedir } from "os";
-import { join, resolve } from "path";
+import { join, resolve, sep } from "path";
 import fg from "fast-glob";
 import { Transpiler } from "../src/transpiler";
 import { OutputTarget, OUTPUT_TARGETS } from "../src/engine/emitter/targets";
 import { WEB_PACKAGE_VERSION } from "../src/engine/emitter/jsinterop/webTypes";
+import { dartExecutable, machineFields } from "./dart";
 
 interface RealPackage {
   /** The npm package. */
@@ -103,7 +104,7 @@ function run(command: string, args: string[], cwd: string): { status: number; ou
     ? { ...process.env, HOME: analyzerHome, PUB_CACHE: process.env.PUB_CACHE ?? join(homedir(), ".pub-cache") }
     : process.env;
   try {
-    const output = execFileSync(command, args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024 });
+    const output = execFileSync(command === "dart" ? dartExecutable() : command, args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024 });
     return { status: 0, output };
   } catch (error) {
     const failure = error as { status?: number; stdout?: string; stderr?: string };
@@ -165,11 +166,11 @@ function analyzeAll(root: string, results: PackageResult[]): void {
   const { output } = run("dart", ["analyze", "--format=machine", "lib"], root);
   const bySlug = new Map(results.map((result) => [slug(result.name), result]));
   for (const line of output.split("\n")) {
-    const fields = line.split("|");
-    if (fields.length < 8) continue;
+    const fields = machineFields(line);
+    if (!fields) continue;
     const [severity, , code, file] = fields;
-    const relative = file.split("/lib/")[1] ?? "";
-    const result = bySlug.get(relative.split("/")[0]);
+    const relative = file.split(`${sep}lib${sep}`)[1] ?? "";
+    const result = bySlug.get(relative.split(sep)[0]);
     if (!result) continue;
     const key = `${severity} ${code}`;
     result.analysis[key] = (result.analysis[key] ?? 0) + 1;

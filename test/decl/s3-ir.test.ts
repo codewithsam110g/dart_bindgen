@@ -14,9 +14,13 @@ import {
   IRVariable,
 } from "../../src/ir";
 import { Transpiler } from "../../src/transpiler";
+import { toCorePath } from "../../src/api/node";
 import { createStatementNode } from "../test-helper";
 
-const fixture = resolve("def_files/synthetic/s3-complete.d.ts");
+// The core spelling of the fixture: the symbol table and the IR key files by
+// `/`-separated paths, so the FQNs and the `loc` assertions read them that way
+// on every platform; the Transpiler normalises it for the disk (I-12).
+const fixture = toCorePath(resolve("def_files/synthetic/s3-complete.d.ts"));
 
 async function parseFixture() {
   const { analysis, program } = await new Transpiler({

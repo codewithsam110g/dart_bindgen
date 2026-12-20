@@ -25,7 +25,7 @@ import {
   ParsedArgs,
   resolveCliOptions,
 } from "./cliOptions";
-import { displayPath, isInside } from "./reporting/path";
+import { displayPath, isInside, nativePathsInLine } from "./reporting/path";
 // Named import so the bundler keeps only `version`, not scripts/devDependencies.
 import { version } from "../package.json";
 
@@ -246,8 +246,10 @@ function print(lines: readonly ReportLine[], ...stages: ReportStage[]): void {
   }
 }
 
-/** `-l`: what the pipeline logs goes to the console, errors to standard error. */
-const logToConsole: LogSink = (line, level) => (level === "error" ? console.error(line) : console.log(line));
+/** `-l`: what the pipeline logs goes to the console, errors to standard error.
+ * The pipeline words its lines over core paths (D-40); every line the CLI prints
+ * is native, so the log lines are shown that way too (I-13). */
+const logToConsole: LogSink = (line, level) => (level === "error" ? console.error(nativePathsInLine(line)) : console.log(nativePathsInLine(line)));
 
 async function processFiles(files: string[], options: CliOptions): Promise<number> {
   console.log(

@@ -59,6 +59,12 @@ All notable changes to this project will be documented in this file.
   `./matter`) and a package whose typings are an ambient `declare module`
   (maplibre-gl's `gl-matrix`) are no longer reported; `import("…")` types and
   `import x = require("…")` are now checked too. Generated output is unchanged.
+- Windows: the CLI prints every path one way (I-13; the `-l` lines used `/`
+  while the rest of the output used `\`), and the project's own test suite,
+  Dart gate and real-package instrument run on Windows (I-12, I-14). On Windows
+  the Dart 3.13.5 analyzer can crash reading cached summaries of libraries with
+  URI-reserved file names; that is a Dart SDK bug (I-15), and generated output
+  is not affected.
 - In watch mode, a dependency deleted during the session (reached through any
   reference form, including `/// <reference types>`) leaves the output instead
   of staying behind as a stale library, and the resolution report matches a
