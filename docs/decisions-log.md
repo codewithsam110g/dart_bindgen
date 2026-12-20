@@ -385,7 +385,7 @@ D-05–D-15 is in [history/plan-s0-s6.md](history/plan-s0-s6.md).
 - **Ref:** D-39, D-46, [v2-real-packages.md](v2-real-packages.md)
 
 ### D-48: `package:js` output on real packages (PJS policies)
-- **Status:** Accepted
+- **Status:** Refined by D-49
 - **Scope:** area: emitter
 - **Date:** 2026-12-20
 - **Decision:** To make `package:js` output compile with dart2js and have no analyzer errors (D-44), the `package:js` backend follows these rules. Each change is visible: a named diagnostic and a doc comment that says what the TypeScript declared.
@@ -403,4 +403,21 @@ D-05–D-15 is in [history/plan-s0-s6.md](history/plan-s0-s6.md).
 - **Why:** both PJS Phase A analyses (implementers A and B, 2026-12-20) traced the 1,617 analyzer errors on the 26 real packages to Dart class rules that the frozen 1.x output never met, and implementer A's prototype of rules 1 to 4, 6 (partly) and 8 took the errors to 241 and the compiling packages from 9 to 12 while leaving the 9 that compiled byte-identical. The rules reuse D-35's policies where Dart's rule is the same. Turned down: blanket strict import prefixes (they rename Leaflet's `geojson` prefix and break parity on the gate corpora); turning every bound into a comment (it changes output that compiles today and gives up type checks); widening the parameters of extension members (unnecessary, they override nothing); dropping structural-conformance edges on any optionality mismatch as the first choice (it loses the assignability `E-43` added the edges for).
 - **Supersedes:** none (applies D-44; extends D-35's policies to `package:js` output).
 - **Ref:** [milestones/PJS.md](milestones/PJS.md), D-24, D-35, D-44, `I-05`
+
+### D-49: PJS policies as built (refines D-48)
+- **Status:** Accepted
+- **Scope:** area: emitter
+- **Date:** 2026-12-20
+- **Decision:** D-48 holds with these refinements, which the PJS implementation adopted wherever D-48's rule 11 (stability) conflicted with its other rules, or where D-48 left a case open:
+  1. **`Array` heritage** (refines rule 2): an `Array` or `ReadonlyArray` supertype is left out of a concrete class, and of an interface or abstract class that declares one of `List`'s own members (`length`, `sort` and the like); otherwise `implements List<T>` stays, because it compiles (js_facade_gen reference case 14.5, `DSVParsedArray`).
+  2. **Bounds** (refines rule 6): a type-parameter bound stays a comment and a hoisted-anonymous bound is kept, because output that compiles today depends on both; an argument is widened (`BOUND_WIDENED`) only toward a bound that resolves to a project class or interface; an alias of an intersection resolves to its first member, as its typedef does.
+  3. **Raw clauses** (refines rule 6): members re-emitted for a raw clause are checked against both the TypeScript-default view and the raw view, and the raw text is written only where the default view is not valid Dart.
+  4. **Import prefixes** (refines rule 7): checked per scope, a name declared on the same line or a member named like the prefix in a declaration that writes a name through that prefix.
+  5. **Two more diagnostics.** `HERITAGE_MEMBER_CONFLICT` names rule 9's case where two supertypes cannot be unified and the later one is left out. `MEMBER_KIND_CONFLICT`: a type's own member of the other kind than the same-named member of its `extends` class is renamed `JS$name` and emitted in the extension, which D-44 prefers to leaving the `extends` clause out.
+  6. **Platform kind conflicts.** A small table of `dart:html`'s `EventTarget` members and their kinds lets rule 1 see a supertype that clashes with a platform class; it is extended when another platform class turns out to matter.
+  7. **monaco-editor** is generated with `--js-root monaco` for `package:js` output (its script defines the `monaco` global, and bare `Position`, `Range` and `Selection` collide with dart2js's native classes); the docs say so.
+  8. **Diagnostics are for changes that lose something.** A member that is left out, widened or renamed gets a named diagnostic. A change that only adds (a restated member, a partner setter) gets none. A change to a member's type (for example an optional member taking its parent's non-null type) gets a doc comment in the output that gives the TypeScript type.
+- **Why:** the PJS head-to-head (2026-12-20) ended with implementer A at 26 of 26 packages compiling in `package:js` output, 0 analyzer errors, `dart:js_interop` output byte-identical on all 26 packages, the 9 previously compiling packages and every gate corpus byte-identical; these refinements are what made rule 11 hold. Implementer B (23 of 26) reported 1,996 `MEMBER_RESTATED` warnings under a literal reading of D-48's "each change gets a diagnostic", which would bury users in warnings for changes that lose nothing; point 8 keeps diagnostics for what users need to know.
+- **Supersedes:** D-48 (refines it).
+- **Ref:** [milestones/PJS.md](milestones/PJS.md), D-44, D-48
 
