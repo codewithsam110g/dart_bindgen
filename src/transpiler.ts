@@ -36,6 +36,8 @@ export interface TranspilerOptions {
   tsConfigFilePath?: string;
   /** See `PackageJsOptions.jsRoot`. */
   jsRoot?: string;
+  /** See `PackageJsOptions.rootIsDefault`. */
+  rootIsDefault?: boolean;
   /** Output format: `js_interop` (the default, D-43) or `package:js`. */
   target?: OutputTarget;
   /**
@@ -106,6 +108,7 @@ export class Transpiler {
   private readonly debug: boolean;
   private readonly tsConfigFilePath: string | undefined;
   private readonly jsRoot: string | undefined;
+  private readonly rootIsDefault: boolean;
   private readonly target: OutputTarget | undefined;
   private readonly inputRoot: string | undefined;
 
@@ -121,6 +124,7 @@ export class Transpiler {
     this.debug = options.debug ?? false;
     this.tsConfigFilePath = options.tsConfigFilePath;
     this.jsRoot = options.jsRoot;
+    this.rootIsDefault = options.rootIsDefault ?? false;
     this.target = options.target;
     this.inputRoot = options.inputRoot ? resolve(options.inputRoot) : undefined;
   }
@@ -173,7 +177,7 @@ export class Transpiler {
         program,
         "",
         inputRoot,
-        createBackend({ jsRoot: this.jsRoot, target: this.target }),
+        createBackend({ jsRoot: this.jsRoot, rootIsDefault: this.rootIsDefault, target: this.target }),
         undefined,
         analysis.displayOf,
       ),

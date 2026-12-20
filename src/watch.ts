@@ -157,7 +157,7 @@ export class WatchSession {
     this.outDir = options.outDir || "./dart_out";
     this.write = options.write ?? true;
     this.inputRoot = options.inputRoot ? resolve(options.inputRoot) : undefined;
-    this.backend = createBackend({ jsRoot: options.jsRoot, target: options.target });
+    this.backend = createBackend({ jsRoot: options.jsRoot, rootIsDefault: options.rootIsDefault, target: options.target });
     this.run = new ResolutionRun(
       this.files.map((file) => toCorePath(resolve(file))),
       {

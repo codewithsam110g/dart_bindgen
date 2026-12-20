@@ -80,6 +80,42 @@ export const FIXTURE_SETS: Record<string, string[]> = {
   // Overloads named by their distinguishing literal (RS-32): every shape the OVL policy
   // keys, converts, or falls back on, in both targets; see def_files/synthetic/ovl/overloads.d.ts.
   ovl: ["def_files/synthetic/ovl/overloads.d.ts"],
+  // EXP (I-16 to I-19): defaults under a root, explicit re-exports against stars,
+  // barrels whose only export is a default, and `export =` of a global declaration;
+  // see def_files/synthetic/exports/exp/README.md. `shared-default.d.ts` is
+  // deliberately not an input: like konva's `_FullInternals`, the imported
+  // default's declaration is a dependency, reached only through the default.
+  exp_defaults: [
+    "class-default",
+    "function-default",
+    "import-default",
+    "ns-default",
+    "renamed-default",
+  ].map((name) => `def_files/synthetic/exports/exp/${name}.d.ts`),
+  exp_stars: [
+    "stars-a",
+    "stars-b",
+    "stars-entry",
+    "stars-plain",
+    "star-types-a",
+    "star-types-b",
+    "star-types-entry",
+  ].map((name) => `def_files/synthetic/exports/exp/${name}.d.ts`),
+  exp_barrel: [
+    "barrel-full",
+    "barrel-index",
+    "gref-decl",
+    "gref-index",
+    "gref-merged",
+    "gref-merged-index",
+    "unresolved-default",
+  ].map((name) => `def_files/synthetic/exports/exp/${name}.d.ts`),
+  exp_alias: [
+    "alias-thing",
+    "alias-core",
+    "alias-pub",
+    "alias-entry",
+  ].map((name) => `def_files/synthetic/exports/exp/${name}.d.ts`),
 };
 
 /**
@@ -89,4 +125,7 @@ export const FIXTURE_SETS: Record<string, string[]> = {
 export const PACKAGE_JS_ONLY: ReadonlySet<string> = new Set();
 
 /** `--js-root` per set: three's typings are ES modules; its browser global is THREE. */
-export const JS_ROOTS: Record<string, string> = { three: "THREE", exports: "Root", ambient_rooted: "PKG" };
+export const JS_ROOTS: Record<string, string> = { three: "THREE", exports: "Root", ambient_rooted: "PKG", exp_defaults: "Root", exp_alias: "Root" };
+
+/** `--root-is-default` per set: the root's value is the default export itself (I-16). */
+export const ROOT_IS_DEFAULTS: Record<string, boolean> = { exp_defaults: true };

@@ -57,6 +57,10 @@
     "pjs_leak": {},
     "pjs_runtime": {},
     "i04": {},
-    "ovl": {}
+    "ovl": {},
+    "exp_defaults": {},
+    "exp_stars": {},
+    "exp_barrel": {},
+    "exp_alias": {}
   }
 }

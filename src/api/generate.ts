@@ -119,7 +119,7 @@ export async function runGeneration(
         program,
         "",
         inputRoot,
-        createBackend({ jsRoot: options.jsRoot, target: options.target }),
+        createBackend({ jsRoot: options.jsRoot, rootIsDefault: options.rootIsDefault, target: options.target }),
         undefined,
         run.displayOf,
       );

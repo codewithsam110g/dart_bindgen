@@ -117,6 +117,26 @@ export function planPublicNames(
       }
       continue;
     }
+    if (record.kind === "assignment") {
+      // I-18 / HD-18: a bare `export default X` or `export = X` keeps the
+      // declaration's own Dart name. When that declaration lives in another
+      // rendered file — an imported name (konva's entry), a global one a
+      // `/// <reference path>` reaches (@types/jquery) — the entry library
+      // re-exports it under that name; a declaration written here needs
+      // nothing. A merged head's namespace members are not re-exported: they
+      // are reached through their own library, as everywhere else.
+      for (const fqn of record.targets) {
+        const symbol = index.symbols.get(fqn)?.[0];
+        if (!symbol) continue;
+        const facet = symbol.facets.find((each) => each.emit);
+        if (!facet) continue;
+        const path = localPathOf(facet);
+        const isHead = path ? path.length === 1 : !fqn.slice(fqn.indexOf("::") + 2).includes("|");
+        if (!isHead) continue;
+        exportFrom(sourceFileOfFQN(fqn), [index.dartNameOf(facet)]);
+      }
+      continue;
+    }
     if (record.kind !== "named") continue;
 
     for (const element of record.resolvedElements ?? []) {
@@ -250,10 +270,20 @@ function aliasFor(
   if (kind === IRDeclKind.Function || kind === IRDeclKind.Variable) {
     const renamed = { ...facet, ir: { ...facet.ir, dartName: aliasName } } as SymbolFacet;
     const own = context.routes?.routedAs(fqn, target.entry, target.publicName);
+    let segments: readonly string[] | undefined = own;
+    if (!segments && context.routes && !context.routes.hasRuntimeRoute(fqn)) {
+      // I-17: no input exports this declaration, so no route says where the
+      // runtime puts it. Bind the name this export list gives it rather than
+      // the local one: a default-export pattern's local name (`_default`, how
+      // chart.js's compiled files spell it) is a compiler artifact no runtime
+      // exposes, while the public name is what the module's consumers call.
+      const base = jsSegments(facet, { ...context, currentFQN: fqn, routes: undefined, segmentsOverride: undefined });
+      segments = [...base.slice(0, -1), target.publicName];
+    }
     const scoped: EmitContext = {
       ...context,
       currentFQN: fqn,
-      segmentsOverride: own ?? jsSegments(facet, { ...context, currentFQN: fqn }),
+      segmentsOverride: segments ?? jsSegments(facet, { ...context, currentFQN: fqn }),
     };
     const emitted =
       kind === IRDeclKind.Function ? emitters.emitFunction(renamed, scoped) : emitters.emitVariable(renamed, scoped);

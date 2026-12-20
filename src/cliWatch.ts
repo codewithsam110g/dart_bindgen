@@ -24,6 +24,7 @@ export async function runWatch(files: string[], options: CliOptions): Promise<vo
     outDir: options.output,
     tsConfigFilePath: options.tsconfig ? path.resolve(process.cwd(), options.tsconfig) : undefined,
     ...(options.jsRoot ? { jsRoot: options.jsRoot } : {}),
+    ...(options.rootIsDefault ? { rootIsDefault: true } : {}),
     target: options.target,
     ...(options.basePath ? { inputRoot: options.basePath } : {}),
   });

@@ -218,6 +218,14 @@ export interface GenerateOptions {
   /** A global that module libraries are reached through (the CLI's `--js-root`). */
   jsRoot?: string;
   /**
+   * The root's value is the module's default export itself (the CLI's
+   * `--root-is-default`, I-16): with a root, `export default X` binds the
+   * root, not `<root>.default`. Without it the default binds `<root>.default`
+   * as it always has. Which convention a script build follows cannot be read
+   * from the typings, so it is never guessed.
+   */
+  rootIsDefault?: boolean;
+  /**
    * Directory that output paths are relative to; every input must lie under
    * it. Default: the deepest directory that contains all inputs.
    */
