@@ -158,6 +158,15 @@ export enum UnsupportedReason {
   TypePredicate = "typePredicate",
   /** `typeof x` */
   TypeQuery = "typeQuery",
+  /**
+   * A declaration written with an initializer instead of a type annotation
+   * (`readonly canBundle = true;`, `declare const LIMIT = 10;`), whose
+   * checker-given type has no Dart representation yet (`I-04`). Not a
+   * `SyntaxKind` classification: the construct is legal declaration syntax,
+   * the inferred type is what has no mapping — the same standing `TypeQuery`
+   * has for a `typeof` the checker cannot resolve to a primitive.
+   */
+  Inferred = "inferred",
   /** `import("mod").T` */
   ImportType = "importType",
   /** `new () => T` — a constructor signature used as a type. */

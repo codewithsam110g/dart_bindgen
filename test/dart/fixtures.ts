@@ -74,6 +74,9 @@ export const FIXTURE_SETS: Record<string, string[]> = {
   pjs_prefixes: ["main", "node", "static"].map((name) => `def_files/synthetic/pjs/prefixes/${name}.d.ts`),
   pjs_leak: ["a", "b"].map((name) => `def_files/synthetic/pjs/leak/${name}.d.ts`),
   pjs_runtime: ["def_files/synthetic/pjs/runtime/probe.d.ts"],
+  // I-04: a declaration written with an initializer instead of a type annotation keeps the
+  // checker's type instead of a bare dynamic; see def_files/synthetic/i04/README.md.
+  i04: ["def_files/synthetic/i04/probe.d.ts"],
 };
 
 /**

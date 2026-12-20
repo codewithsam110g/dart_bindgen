@@ -1,6 +1,6 @@
 import * as ts from "ts-morph";
 import { IRVariable } from "@ir/variable";
-import { parseType } from "@typeParser/type";
+import { parseDeclaredType } from "@typeParser/inferred";
 import { IRDeclKind } from "@ir/index";
 import { ParseContext } from "./context";
 import { declarationModifiersOf, nodeMetadata } from "./metadata";
@@ -29,7 +29,8 @@ export function parseVariableStmt(
       kind: IRDeclKind.Variable,
       modifiers: declarationModifiersOf(statement),
       name,
-      type: parseType(declaration.getTypeNode(), 0, context.atFQN(fqn)),
+      // An initializer instead of an annotation: the checker's type (I-04).
+      type: parseDeclaredType(declaration, 0, context.atFQN(fqn)),
       declarationKind: kind,
       isConst: kind === "const",
     };

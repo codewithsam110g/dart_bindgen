@@ -8,6 +8,7 @@ import {
   IRSetAccessor,
 } from "@ir/interface";
 import { parseType } from "@typeParser/type";
+import { parseDeclaredType } from "@typeParser/inferred";
 import { IRDeclKind } from "@ir/index";
 import { declarationParseContext, ParseContext } from "./context";
 import { bindingNameOf } from "./propertyKey";
@@ -40,7 +41,8 @@ export function parseClass(
       return {
         ...nodeMetadata(node),
         ...bindingNameOf(node),
-        type: parseType(node.getTypeNode(), 0, memberContext),
+        // An initializer instead of an annotation: the checker's type (I-04).
+        type: parseDeclaredType(node, 0, memberContext),
         isReadonly: node.isReadonly(),
         isOptional: node.hasQuestionToken(),
         isStatic: node.isStatic(),
