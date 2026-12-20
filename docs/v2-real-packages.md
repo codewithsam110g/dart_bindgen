@@ -6,10 +6,11 @@ both output formats, analyzed with `dart analyze`, and compiled under dart2js
 with a program that imports every generated library. dart2js checks the static
 rules of `dart:js_interop`, which `dart analyze` leaves out.
 
-`js_interop` output was run on 2026-12-12 with Dart SDK 3.13.7, `package:js`
-0.6.7 and `package:web` 1.1.2; `package:js` output was run again on 2026-12-20
-with Dart SDK 3.13.5 for `2.0.0` (D-44, D-48). The instrument is
-`tools/realPackages.ts` (`pnpm real-packages`); its header says how to run it.
+Both outputs were run on 2026-12-20 with Dart SDK 3.13.5 for `2.0.0`
+(D-44, D-48); the I-09 round ran them through a symlinked path and through the
+real paths (byte-identical for all 26), and through a pnpm install. The
+instrument is `tools/realPackages.ts` (`pnpm real-packages`); its header says
+how to run it.
 It counts the generator's `EMIT_ERROR` diagnostics and `// ERROR emitting`
 markers per package, because a declaration whose emission threw is missing from
 the output and its uses then read as undefined names: an analyzer count can go
@@ -23,8 +24,8 @@ up when emission breaks.
 | `package:js` | **26 of 26** | **0** | 0 |
 
 The generator never threw and never returned a generation error, in either
-format, and `package:js` output has no `EMIT_ERROR`. It wrote 2,438 libraries
-in `package:js` output and 2,429 in `js_interop` output.
+format, and `package:js` output has no `EMIT_ERROR`. It wrote 2,437 libraries
+in `package:js` output and 2,430 in `js_interop` output.
 
 | Package | Version | Libraries (`package:js` / `js_interop`) | `package:js` errors | `package:js` dart2js | `js_interop` errors | `js_interop` dart2js |
 |---|---|---|---|---|---|---|
@@ -38,7 +39,7 @@ in `package:js` output and 2,429 in `js_interop` output.
 | @types/google.maps | 3.67.1 | 1 / 1 | 0 | ok | 0 | ok |
 | monaco-editor | 0.58.0 | 1 / 1 | 0 | ok | 0 | ok |
 | konva | 10.14.0 | 34 / 33 | 0 | ok | 0 | ok |
-| phaser | 4.3.0 | 3 / 2 | 0 | ok | 0 | ok |
+| phaser | 4.3.0 | 2 / 2 | 0 | ok | 0 | ok |
 | pdfjs-dist | 6.5.438 | 56 / 56 | 0 | ok | 0 | ok |
 | @types/lodash | 4.17.28 | 4 / 4 | 0 | ok | 0 | ok |
 | rxjs | 7.8.2 | 190 / 190 | 0 | ok | 0 | ok |
@@ -60,13 +61,14 @@ Entry points: the `types` file of each package, or `index.d.ts` for the
 `--js-root` is the global the package's script build defines where its typings
 are modules (listed in `tools/realPackages.ts`).
 
-phaser's `package:js` figures (3 libraries) were measured through a symlinked
-path (`/tmp` on macOS), which makes the generator read its typings twice
-(I-09); from a plain npm install, as in "Reproducing" below, it writes 2
-libraries. Its `js_interop` figures are from a plain install. Read through the
-symlink, phaser's `js_interop` output had 72 analyzer errors in `1.1.1`; I-08
-fixed that (D-50). A pnpm install puts packages behind symlinks and hits I-09
-until it is fixed.
+The figures are from the I-09 run (2026-12-20, Dart SDK 3.13.5), taken both
+through a symlinked path (`/tmp` on macOS) and through the real paths: the two
+runs are byte-identical for all 26 packages in both outputs, and a pnpm install
+of the same versions (`--ignore-scripts`) compiles 26 of 26 in both outputs.
+phaser writes 2 libraries in each output; read through the symlink before I-09
+it wrote 3, with every member of its interfaces doubled, and its `js_interop`
+output had 72 analyzer errors in `1.1.1` (I-08 fixed that, D-50). A pnpm
+install puts packages behind symlinks and used to hit I-09; it does not now.
 
 ## What the run changed in the `js_interop` output
 

@@ -173,11 +173,11 @@ the amount of code it writes.
   and its run in a context without Node globals, memory-equals-disk, and building, packing and using the package
   (`npm pack` must be on `PATH`).
 - **Current gate counts** (re-measured at every milestone close; drift is a finding — `CA-21`; last measured
-  2026-12-20, `2.0.0` `I-08` merge; the stress notes by code are from `API-1`): suite 1,077 passed /
+  2026-12-20, `2.0.0` `I-09` merge; the stress notes by code are from `API-1`): suite 1,088 passed /
   134 skipped (`test/cli.test.ts` bundles the CLI into the git-ignored `output/` and spawns it, ~1 s; the skips are the
   opt-in tiers run by their own commands: Dart gate 37 [16 package:js + 21 js_interop incl. dart2wasm & Wasm runtime
   probe], e2e 6 [3 per target], S2 2, S3 2, stress 1, parity 83, browser 2 [the Chrome run, and the check that Chrome exists where CI asks for it], the three.js watch sequence 1; the unreadable-file test also skips
-  when run as root); e2e 6/6; incremental 23/23; S2 2/2; S3 2/2; S4 54/54; S5 fixture 3/3; Dart gate 37/37; conformance
+  when run as root); e2e 6/6; incremental 25/25; S2 2/2; S3 2/2; S4 54/54; S5 fixture 3/3; Dart gate 37/37; conformance
   67/90 parity + 16 improved + 2 differ + 5 out of scope; h3 golden 63/63; stress
   1,729/1,729 files (one run each; 728 empty outputs, barrels and comment-only files; 0 `EMIT_ERROR`, and 2,162 backend
   notes, which `transpileFromString` now returns in `errors` and the tier counts by code instead of failing on:

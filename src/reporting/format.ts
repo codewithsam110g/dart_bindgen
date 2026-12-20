@@ -37,6 +37,8 @@ export interface RunData {
     generation: readonly GenerationFailure[];
     link: LinkReportData;
     resolution: { unresolved: readonly unknown[] };
+    /** Names a file the way the user spelled it, when the run has one (I-09). */
+    displayOf?: (path: string) => string;
   };
   files: ReadonlyMap<string, { diagnostics: readonly { code: string; message: string }[] }>;
 }
@@ -180,12 +182,13 @@ export function summaryLines({ analysis, files }: RunData, options: SummaryOptio
       level: "warn",
     });
     if (options.verbose) {
+      const display = analysis.displayOf ?? ((path: string) => path);
       for (const diagnostic of backendDiagnostics) {
         lines.push({ text: `  [${diagnostic.code}] ${diagnostic.message}`, level: "warn" });
       }
       for (const diagnostic of exportDiagnostics) {
         lines.push({
-          text: `  [${diagnostic.code}] ${diagnostic.file}:${diagnostic.line} ${diagnostic.message}`,
+          text: `  [${diagnostic.code}] ${display(diagnostic.file)}:${diagnostic.line} ${diagnostic.message}`,
           level: "warn",
         });
       }

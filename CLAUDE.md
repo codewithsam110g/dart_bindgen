@@ -17,8 +17,8 @@ one instead. `D-01`–`D-07` and `I-01`–`I-15` also exist as pre-D3 **finding*
 on `main` and published on npm. S0–S6, HG-1–HG-8, the perf/profile pass, and release audit `03-release-62f9beb` + fix
 round are complete. In progress: `2.0.0` (`API`: public API, generated-name rename and `js_interop` as the default
 output, briefs `API-1`–`API-3` done, D-40, D-42, D-43; `PJS`: `package:js` output that compiles, done, D-44, D-48,
-D-49; `I-08`: inherited-member restatement in `js_interop` output, done, D-50; next `I-09`: a symlinked input path
-is read twice); then `API-W` (`2.1.0` watch session API), `L1` and `L2`. Status: `docs/roadmap.md`; register:
+D-49; `I-08`: inherited-member restatement in `js_interop` output, done, D-50; `I-09`: one identity per file, its
+real path, done, D-51); then `API-W` (`2.1.0` watch session API), `L1` and `L2`. Status: `docs/roadmap.md`; register:
 `docs/hardening/findings.md`. Do not re-derive findings from scratch; a new defect gets a new ID in the register, not
 only a mention in chat.
 
@@ -132,6 +132,10 @@ zero warnings; the only output is `dart:html`/`dart:svg` deprecation info.
   fixture elsewhere must be allow-listed or it silently never reaches CI (D-28).
 - **The conformance ledger and the analyzer baseline change only deliberately** (D-27): the conformance test fails
   both on a regression and when a non-parity case starts matching.
+- **A file's identity is its real path** (D-51): FQNs, link reports and watch keys use it, while output paths and
+  messages keep the spelling the user gave. On macOS `tmpdir()` (`/var/...`) and `/tmp` are symlinks, so a test that
+  builds files in a temp directory and asserts on FQNs must use `realpathSync(tmpdir())`, and a real-package run
+  through `/tmp` is the symlinked case (I-09).
 - **`browserTypes.ts` is SDK-validated** — whenever you touch it or bump the Dart SDK, run `pnpm browser-types` (D-22, HD-10, HD-29). Validate with
   `pnpm browser-types` (HD-10; also part of `pnpm test:dart`); the original generator could not be reconstructed, so
   an entry the validator rejects is removed with a finding (`PLN-013`).

@@ -183,9 +183,12 @@ export class WatchSession {
       return Math.round(elapsed * 10) / 10;
     };
 
-    // Resolution: refresh changed files in the long-lived project.
+    // Resolution: refresh changed files in the long-lived project. The
+    // project knows files by their canonical identity (I-09), so a changed
+    // file is canonicalized before it is looked up, whatever the caller
+    // spelled it with.
     const changedFiles = changed
-      ? new Set([...changed].map((file) => toForwardSlash(resolve(file))))
+      ? new Set([...changed].map((file) => this.run.canonicalOf(resolve(file))))
       : undefined;
     if (changedFiles && this.built) {
       // A created or deleted file can change what an import resolves to.
@@ -421,8 +424,16 @@ export class WatchSession {
       linkDiagnostics.push(...state.linkDiagnostics);
     }
     // In a cold run's file order (inputs, then dependencies, each sorted), not
-    // the order the states were first built in, so both report one list.
-    for (const [file] of programFiles) generation.push(...(this.states.get(file)?.generation ?? []));
+    // the order the states were first built in, so both report one list. A
+    // failure names the file the way the user spelled it (I-09).
+    for (const [file] of programFiles) {
+      generation.push(
+        ...(this.states.get(file)?.generation ?? []).map((diagnostic) => ({
+          ...diagnostic,
+          file: this.run.displayOf(diagnostic.file),
+        })),
+      );
+    }
     linkDiagnostics.sort((a, b) =>
       `${a.ownerFQN}\u0000${a.writtenName}`.localeCompare(`${b.ownerFQN}\u0000${b.writtenName}`),
     );
@@ -449,7 +460,7 @@ export class WatchSession {
     for (const [relativePath, file] of renderAllFiles(program, "", inputRoot, this.backend, {
       dirty: renderDirty,
       cache: this.renderCache,
-    })) {
+    }, this.run.displayOf)) {
       const outputPath = join(this.outDir, ...relativePath.split("/"));
       files.set(outputPath, { ...file, outputPath });
     }
@@ -477,7 +488,7 @@ export class WatchSession {
     this.built = true;
 
     return {
-      analysis: { resolution, generation, link: report },
+      analysis: { resolution, generation, link: report, displayOf: this.run.displayOf },
       program,
       files,
       rebuilt: [...dirty].sort(),

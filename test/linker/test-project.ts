@@ -1,4 +1,5 @@
 import { mkdtemp, mkdir, rm, writeFile } from "fs/promises";
+import { realpathSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { Transpiler, AnalysisReport, RenderReport } from "../../src/transpiler";
@@ -17,7 +18,10 @@ export async function withTestProject<T>(
   run: (project: TestProject) => Promise<T> | T,
   options: { tsConfig?: object } = {},
 ): Promise<T> {
-  const root = await mkdtemp(join(tmpdir(), "dartify-s2-"));
+  // Under the real path of the temp directory: a file's identity is its real
+  // path (I-09), and a `/var`-style symlinked tmpdir would make the FQNs the
+  // tests spell differ from them.
+  const root = await mkdtemp(join(realpathSync(tmpdir()), "dartify-s2-"));
   const files = new Map<string, string>();
   try {
     for (const [relativePath, source] of Object.entries(sources)) {
@@ -56,7 +60,7 @@ export async function renderTestProject(
   sources: Record<string, string>,
   target?: OutputTarget,
 ): Promise<RenderReport> {
-  const root = await mkdtemp(join(tmpdir(), "dartify-s2-render-"));
+  const root = await mkdtemp(join(realpathSync(tmpdir()), "dartify-s2-render-"));
   try {
     const files: string[] = [];
     for (const [relativePath, source] of Object.entries(sources)) {

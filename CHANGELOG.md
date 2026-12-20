@@ -36,6 +36,14 @@ All notable changes to this project will be documented in this file.
   `HERITAGE_CYCLE`, `BOUND_WIDENED` and others, D-48, D-49), and a member whose
   Dart type differs from its TypeScript declaration says so in a doc comment.
   Output that compiled with `1.1.1` is unchanged.
+- A declaration file reached through a symlink (a pnpm `node_modules`, `/tmp`
+  on macOS, a linked workspace package) is read once (I-09, D-51). Before, it
+  could be read twice, doubling every member of its interfaces (`setSize`
+  became `setSize_1` and `setSize_2`) and writing an extra library under
+  `private/...`. Each file now has one identity, its real path, and the
+  spelling you gave still names it in output paths and messages; output is the
+  same however the paths are spelled. A pnpm install of the 26 tested packages
+  compiles 26 of 26 in both outputs.
 - In `dart:js_interop` output, an extension type that inherits one member name
   from two supertypes restates it for every Dart name, not only the first of
   an overloaded method's `m_1`, `m_2` names; call signatures are included

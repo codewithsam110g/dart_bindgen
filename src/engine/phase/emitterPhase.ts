@@ -43,6 +43,11 @@ export interface RenderedFile {
  *
  * A file renders when it emits at least one declaration or re-exports another
  * rendered file, so barrel files become Dart `export` libraries.
+ *
+ * Files are keyed by their canonical identity (I-09); `displayOf` names a
+ * file the way the user spelled it, and decides where its library lands and
+ * what its diagnostics call it. `inputRoot` is expected in the same
+ * spelling, so a symlinked input's library stays under its own directory.
  */
 export function renderAllFiles(
   program: LinkedProgram,
@@ -50,6 +55,7 @@ export function renderAllFiles(
   inputRoot: string,
   backend: Backend = createPackageJsBackend(),
   session?: RenderSession,
+  displayOf: (path: string) => string = (path) => path,
 ): Map<string, RenderedFile> {
   const fileGroups = groupSymbolsByFile(program.symbols);
 
@@ -102,13 +108,13 @@ export function renderAllFiles(
   const outputPathOfFile = new Map<string, string>();
   const ownerOfOutput = new Map<string, string>();
   for (const file of [...emitting].sort()) {
-    const outputPath = deriveOutputPath(file, inputRoot, outDir);
+    const outputPath = deriveOutputPath(displayOf(file), inputRoot, outDir);
     const collision = ownerOfOutput.get(outputPath);
     if (collision) {
       throw new TranspileException(
-        `Output path collision: ${collision} and ${file} both map to ${outputPath}`,
+        `Output path collision: ${displayOf(collision)} and ${displayOf(file)} both map to ${outputPath}`,
         "OUTPUT_PATH_COLLISION",
-        file,
+        displayOf(file),
       );
     }
     ownerOfOutput.set(outputPath, file);
@@ -140,14 +146,17 @@ export function renderAllFiles(
     const symbols = fileGroups.get(sourceFile) ?? [];
     const library = libraries.get(sourceFile)!;
     rendered.set(outputPath, {
-      sourceFile,
+      sourceFile: displayOf(sourceFile),
       outputPath,
       content: library.content,
       symbolCount: symbols.reduce(
         (count, symbol) => count + symbol.facets.filter((facet) => facet.emit).length,
         0,
       ),
-      diagnostics: library.diagnostics,
+      diagnostics: library.diagnostics.map((diagnostic) => ({
+        ...diagnostic,
+        file: displayOf(diagnostic.file),
+      })),
     });
   }
   const support = libraries.get(SUPPORT_LIBRARY);
