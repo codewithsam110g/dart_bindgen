@@ -29,6 +29,7 @@ import { enumValueType } from "../packagejs/program";
 import { withoutImportTokens } from "../packagejs/library";
 import { codeSpan, commentLines, dartDocLines, dartString } from "../packagejs/text";
 import { isCallableOnly, typedefCycle } from "../packagejs/typedefs";
+import { resolveMemberName } from "./overloads";
 import {
   aliasUnionDisplay,
   constructorTypeParameter,
@@ -359,9 +360,9 @@ function ownerObject(owner: Owner): string {
   return owner.objectName;
 }
 
-/** The Dart name a member is written with: its own, or `JS$name` when every Dart object has it (HD-28). */
+/** The Dart name a member is written with: its literal-keyed overload name (RS-32), or its own, or `JS$name` when every Dart object has it (HD-28). */
 function memberName(member: IRBindingName, owner: Owner, isStatic: boolean): string {
-  const raw = dartName(member);
+  const raw = resolveMemberName(member, owner.context);
   if (!OBJECT_MEMBERS.has(raw)) return raw;
   let name = `JS$${raw}`;
   while (owner.used.has(name) || owner.used.has(`static:${name}`) || owner.instanceNames.has(name)) name = `${name}_`;
@@ -376,7 +377,7 @@ function annotationFor(name: string, key: string, indent: string): string[] {
 /** A static that would collide with an instance member is a top-level `Owner_name`. */
 function staticBinding(member: IRBindingName, owner: Owner, name: string): { topLevel: boolean; name: string } {
   if (!owner.instanceNames.has(name) && !owner.used.has(name)) return { topLevel: false, name };
-  const binding = `${owner.dartName}_${dartName(member)}`;
+  const binding = `${owner.dartName}_${resolveMemberName(member, owner.context)}`;
   owner.context.plan.declarePublic(binding);
   return { topLevel: true, name: binding };
 }
@@ -856,10 +857,10 @@ function visibleMembers(
     // Dart name; the `_N` siblings of an owned key are still visible on it, so
     // the hiding is by name, not by key.
     const own = result.get(key) ?? [];
-    const ownNames = new Set(own.map((entry) => emittedName(entry.member)));
+    const ownNames = new Set(own.map((entry) => emittedName(entry.member, context)));
     const byName = new Map<string, { identity: object; member: Member }[]>();
     for (const entry of entries) {
-      const name = emittedName(entry.member);
+      const name = emittedName(entry.member, context);
       if (ownNames.has(name)) continue;
       const list = byName.get(name) ?? [];
       list.push(entry);
@@ -894,11 +895,11 @@ function identityOf(member: Member): object {
   return Array.isArray(member.member) ? member.member : member.member;
 }
 
-/** The Dart name a member is emitted under: its own, or `JS$name` for an `Object` member's name (HD-28). */
-function emittedName(member: Member): string {
+/** The Dart name a member is emitted under: its literal-keyed overload name (RS-32), its own, or `JS$name` for an `Object` member's name (HD-28). */
+function emittedName(member: Member, context: JsEmitContext): string {
   if (member.kind === "index") return "[]";
   if (member.kind === "call") return "call";
-  const raw = dartName(member.member as IRBindingName);
+  const raw = resolveMemberName(member.member as IRBindingName, context);
   return OBJECT_MEMBERS.has(raw) ? `JS$${raw}` : raw;
 }
 
@@ -953,7 +954,7 @@ function conflictingMembers(declaration: Declaration, heritage: Heritage, partne
   const ownContext = heritage.parents[0]?.context ?? ({} as JsEmitContext);
   const own = new Set<string>();
   for (const members of allOwnMembers(declaration, ownContext).values())
-    for (const member of members) own.add(emittedName(member));
+    for (const member of members) own.add(emittedName(member, ownContext));
   const seen = new Map<string, { identity: object; member: Member }[]>();
   for (const parent of heritage.parents) {
     for (const [key, entries] of visibleMembers(parent.ir, parent.context)) {
@@ -967,7 +968,7 @@ function conflictingMembers(declaration: Declaration, heritage: Heritage, partne
   for (const [key, entries] of seen) {
     const byName = new Map<string, { identity: object; member: Member }[]>();
     for (const entry of entries) {
-      const name = emittedName(entry.member);
+      const name = emittedName(entry.member, ownContext);
       const list = byName.get(name) ?? [];
       list.push(entry);
       byName.set(name, list);
@@ -1108,7 +1109,7 @@ function memberDartNames(declaration: Declaration, context: JsEmitContext, inclu
   if (seen.has(declaration)) return names;
   seen.add(declaration);
   const add = (members: readonly (IRBindingName & { isStatic?: boolean })[]) => {
-    for (const member of members) if (includeStatic || !member.isStatic) names.add(dartName(member));
+    for (const member of members) if (includeStatic || !member.isStatic) names.add(resolveMemberName(member, context));
   };
   add(declaration.properties);
   add(declaration.methods);
@@ -1828,7 +1829,11 @@ export function emitAugmentation(facet: SymbolFacet, context: JsEmitContext): Em
     getAccessors: instance(declaration.getAccessors, "accessor"),
     setAccessors: instance(declaration.setAccessors, "accessor"),
   };
-  const shadowed = new Set([...members.properties, ...members.methods, ...members.getAccessors, ...members.setAccessors].map(dartName));
+  const shadowed = new Set(
+    [...members.properties, ...members.methods, ...members.getAccessors, ...members.setAccessors].map((member) =>
+      resolveMemberName(member, inner),
+    ),
+  );
   const scoped: JsEmitContext = { ...inner, shadowed };
   const owner: Owner = {
     dartName: name,

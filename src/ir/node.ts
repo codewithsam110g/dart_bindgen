@@ -25,6 +25,17 @@ export interface IRBindingName {
    * other name's key is `name`, filled in by the semantic layer.
    */
   jsName?: string;
+  /**
+   * The Dart name an overload member's `dart:js_interop` name builds on (RS-32):
+   * the name `dartName` carries without its overload number. Stored by the
+   * semantic layer on every member of an overloaded top-level function or of a
+   * class/interface method group, because recovering it by splitting an
+   * identifier is forbidden (D-11) and the number may not be the name's last
+   * segment. The `dart:js_interop` backend appends a distinguishing literal's
+   * key to it; the `package:js` backend never reads it (its output keeps
+   * `dartName`).
+   */
+  overloadBase?: string;
 }
 
 export type IRVisibility = "public" | "protected" | "private";

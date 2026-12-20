@@ -1,6 +1,6 @@
 # OVL brief: overloads named by their distinguishing literal (RS-32)
 
-**Status:** Approved
+**Status:** Done (2026-12-20, merged into `dev`)
 **Implementer:** a fresh agent on Qwen4 35B-A3B (local, through OpenCode).
 **Branch:** a worktree the planner creates from `dev` after this brief's commit.
 **Decisions:** D-05, D-11, D-34, D-35, D-42, D-43, D-44, D-48 (rule 11), D-49, D-50, D-53. Read each entry in
@@ -68,5 +68,15 @@ None.
    matter-js's `Events.on` overloads carry their event names.
 
 ## Planner rulings
+
+**2026-12-20, review of the report (Qwen4).** Accepted; recorded as D-57. Rule 3 is read as the implementer did: the
+overloads that are not keyed keep today's numbers, not renumbered (the brief's wording was ambiguous; keeping them means
+numbered names agree between the two outputs and with `1.1.x`). Fallback choices accepted (a reserved word checked
+after conversion, keys that clash fall back together, a nullable single literal keys). Planner checks: `package:js`
+output byte-identical on the 26 packages and every corpus (the one new `package:js` allow-list entry is the new `ovl`
+fixture under D-48 rule 3, whose `1.1.1` output does not compile); `dart:js_interop` changes limited to four real-package
+files and three corpus files; 26 of 26 compile in both targets. Left for later: keying by type, enum or boolean
+(survey in the report), and aligning `planPublicNames` alias suffixes with keyed names (cosmetic). Follow-ups outside
+this repository: the site's demos and the bindings repository's runtime tests switch to the new names after this merge.
 
 ## History

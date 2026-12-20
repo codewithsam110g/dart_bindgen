@@ -86,10 +86,13 @@ On `package:js`, the only analyzer output on the gated corpora is the expected
   (`Foo(T x)`): a type parameter its return type does not tie to the class's is
   a documented typedef and a `CONSTRUCTOR_TYPE_PARAMETER_DEGRADED` diagnostic.
   Dart rejects the calls TypeScript rejects.
-- **Correct runtime dispatch.** Overloads keep exact signatures (`f_1`, `f_2`
-  bound to JavaScript `f`), overloaded constructors become named factories,
-  rest parameters reach JavaScript as separate arguments, enums cannot be
-  instantiated, const enums become compile-time constants.
+- **Correct runtime dispatch.** Overloads keep exact signatures, bound to
+  JavaScript `f`: `package:js` output names them `f_1`, `f_2`, and the default
+  `dart:js_interop` output names an overload TypeScript tells apart by a string
+  literal after that literal (`f_a`, `f_b`; `"mouse-down"` is `mouseDown`), the
+  rest keeping the numbered names; overloaded constructors become named
+  factories, rest parameters reach JavaScript as separate arguments, enums
+  cannot be instantiated, const enums become compile-time constants.
 - **Names, docs and file names say exactly what they say.** A quoted or
   numeric property name binds the key JavaScript uses (`"q\"t"` binds `q"t`,
   `"\x41"` binds `A`, `0x10` binds `"16"`, `1e3` binds `"1000"`); a doc comment
@@ -266,8 +269,10 @@ The same global declared identically in several script files
 (`declare var shared: number;`, one function signature) is one declaration to
 TypeScript and gets one binding, owned by the first file. "Identical" is the
 declarations' structure, parameter names included, not their source text.
-Declarations that differ keep today's behaviour: overloads become `f_1`, `f_2`,
-and a conflicting `declare var` stays visible as `UNSUPPORTED_DECLARATION_GROUP`.
+Declarations that differ keep today's behaviour: overloads become `f_1`, `f_2`
+(the `dart:js_interop` output instead names an overload TypeScript tells apart
+by a string literal after that literal, `f_a`, `f_b`), and a conflicting
+`declare var` stays visible as `UNSUPPORTED_DECLARATION_GROUP`.
 
 **Augmenting a lib type.** `interface Window { myProp: string }` or
 `interface Array<T> { second(): T }` in a script file or `declare global` does
@@ -385,7 +390,9 @@ dependencies:
 ```
 
 The same input gives the same names and binds the same JavaScript keys as the
-`package:js` output; the shapes are those of `dart:js_interop`:
+`package:js` output — one deliberate exception: an overload TypeScript tells
+apart by a string literal is named after that literal below — and the shapes
+are those of `dart:js_interop`:
 
 ```dart
 @JS("Point")
@@ -421,6 +428,22 @@ external JSPromise<JSArray<JSDate>> when(JSDate d);
 | `Date` | `JSDate` class | `JSDate` extension type, same conversions |
 | non-identifier keys (`"data-id"`, `"a.b"`, `""`) | `js_util` (when `@JS` cannot spell them) | `dart:js_interop_unsafe` (`dart2wasm`-safe) |
 | a call signature | `call` on the class | `call` method through `Reflect.apply` |
+| overloads told apart by a string literal (`on(name: "a", …)`) | `on_1`, `on_2` | `on_a`, `on_b`; the rest keep `on_N` |
+
+**Overloads named by their distinguishing literal.** In an overload group —
+one owner, one JavaScript name: a top-level function, an instance or static
+method group — the first parameter position where two or more overloads have a
+single string-literal type names each overload whose parameter there is a
+single string literal after that literal, as a lowerCamelCase Dart identifier:
+matter-js's `Events.on(obj, "collisionStart", cb)` is `on_collisionStart`,
+`"mouse-down"` is `mouseDown`, `"pointer:up"` is `pointerUp`; a type alias
+resolves to the literal, a union of literals does not key. The JavaScript name
+bound is unchanged. Every other overload keeps its numbered name, and a key
+that is empty, not an identifier after conversion, a Dart reserved word, or
+would equal another name of the type (another literal's key, another member,
+an inherited or restated member) falls back to the numbered name; a subclass
+redeclaring the group gets the same names. `package:js` output keeps the
+numbered names for all of these.
 
 What `dart:js_interop` rules out is never silent: a member named like an
 `Object` member (`toString`) binds as `JS$toString` (matching HD-28) and keeps

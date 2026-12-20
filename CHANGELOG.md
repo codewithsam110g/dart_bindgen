@@ -10,8 +10,19 @@ All notable changes to this project will be documented in this file.
   `--target`, and `generate()` without `target`, now write `dart:js_interop`
   and `package:web` bindings, which compile with dart2js and dart2wasm. Projects
   that rely on js_facade_gen-style `package:js` output pass `--target package:js`
-  (or `target: "package:js"`): it gives what 1.x produced by default, byte for
-  byte once the generated names (D-42) are mapped.
+  (or `target: "package:js"`): it keeps the shape 1.x produced by default.
+  Output that compiled with 1.x is unchanged apart from the generated names
+  (D-42) and members that used to be a bare `dynamic` (D-53); output that did
+  not compile now does (D-44).
+
+- `dart:js_interop` output names an overload that TypeScript tells apart by a
+  string literal after that literal (D-57): matter-js's
+  `Events.on(object, "collisionStart", callback)` is `on_collisionStart`, not
+  `on_14`. The literal becomes a lowerCamelCase Dart name; a union of literals
+  does not count, and a name that would be invalid or clash keeps its number.
+  Other overloads keep their numbered names. On the 26 tested packages this
+  renames 120 methods (84 of them in Leaflet). `package:js` output is
+  unchanged.
 
 ### Added
 

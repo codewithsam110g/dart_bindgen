@@ -564,3 +564,277 @@ describe("shapes from real packages (D-34)", () => {
     );
   });
 });
+
+/**
+ * RS-32 (the OVL brief): in `dart:js_interop` output an overload group whose
+ * first distinguishing parameter position holds a single string literal in at
+ * least two overloads names each literal-keyed overload `<name>_<key>`; every
+ * other overload keeps today's numbered name, and `package:js` output is
+ * untouched (D-44, D-48 rule 11). The fixture set `ovl`
+ * (`def_files/synthetic/ovl/`) runs the same shapes through the Dart gate in
+ * both targets.
+ */
+describe("overloads named by their distinguishing literal (RS-32)", () => {
+  const eventGroup = [
+    'export declare class Emitter {',
+    "  constructor();",
+    '  on(name: "a", callback: () => void): void;',
+    '  on(name: "b", callback: () => void): void;',
+    "  on(name: string, callback: (name: string) => void): void;",
+    "}",
+  ].join("\n");
+
+  test("an event-style group keys its literals; the non-literal overload keeps its numbered name", async () => {
+    const dart = await jsInterop(eventGroup);
+    expect(dart).toContain("on_a");
+    expect(dart).toContain("on_b");
+    // Not literal-keyed: it keeps today's number (position 3 in the group).
+    expect(dart).toContain("on_3");
+    expect(dart).not.toContain("on_1");
+    expect(dart).not.toContain("on_2");
+    // The JavaScript name it binds is unchanged.
+    expect(dart).toContain('@JS("on")');
+  });
+
+  test("keys convert separators to lowerCamelCase", async () => {
+    const dart = await jsInterop(
+      [
+        "export declare class Pointer {",
+        "  constructor();",
+        '  on(name: "mouse-down", callback: () => void): void;',
+        '  on(name: "pointer:up", callback: () => void): void;',
+        "}",
+      ].join("\n"),
+    );
+    expect(dart).toContain("on_mouseDown");
+    expect(dart).toContain("on_pointerUp");
+  });
+
+  test("two literals that convert to one key fall back together", async () => {
+    const dart = await jsInterop(
+      [
+        "export declare class Clashing {",
+        "  constructor();",
+        '  on(name: "foo-bar", callback: () => void): void;',
+        '  on(name: "fooBar", callback: () => void): void;',
+        "}",
+      ].join("\n"),
+    );
+    expect(dart).not.toContain("on_fooBar");
+    expect(dart).toContain("on_1");
+    expect(dart).toContain("on_2");
+  });
+
+  test("a key equal to another member of the type falls back", async () => {
+    const dart = await jsInterop(
+      [
+        "export declare class Taken {",
+        "  constructor();",
+        "  on_x(callback: () => void): void;",
+        '  on(name: "x", callback: () => void): void;',
+        '  on(name: "y", callback: () => void): void;',
+        "}",
+      ].join("\n"),
+    );
+    // `on_x` belongs to the plain member; the `"x"` overload keeps its number.
+    expect(dart).toContain("on_x");
+    expect(dart).toContain("on_1");
+    expect(dart).toContain("on_y");
+  });
+
+  test("a key equal to an inherited member of another JavaScript key falls back", async () => {
+    const dart = await jsInterop(
+      [
+        "export declare class FireBase {",
+        "  constructor();",
+        "  fire_key(callback: () => void): void;",
+        "}",
+        "export declare class FireSub extends FireBase {",
+        "  constructor();",
+        '  fire(name: "key", callback: () => void): void;',
+        '  fire(name: "other", callback: () => void): void;',
+        "}",
+      ].join("\n"),
+    );
+    // `fire_key` is inherited from FireBase under a different JavaScript key,
+    // so the `"key"` overload falls back; `"other"` keeps its key.
+    expect(dart).toContain("fire_1");
+    expect(dart).toContain("fire_other");
+  });
+
+  test("the literal at the second parameter keys a static group", async () => {
+    const dart = await jsInterop(
+      [
+        "export declare class Events {",
+        '  static on<C>(obj: object, name: "collisionStart", callback: C): C;',
+        '  static on<C>(obj: object, name: "collisionEnd", callback: C): C;',
+        "  static on(obj: object, name: string, callback: (name: string) => void): void;",
+        "}",
+      ].join("\n"),
+    );
+    expect(dart).toContain("on_collisionStart");
+    expect(dart).toContain("on_collisionEnd");
+    expect(dart).toContain("on_3");
+    expect(dart).not.toContain("on_1");
+  });
+
+  test("a subclass redeclaring the group gets the same names", async () => {
+    const dart = await jsInterop(
+      [
+        "export declare class Emitter {",
+        "  constructor();",
+        '  on(name: "a", callback: () => void): void;',
+        '  on(name: "b", callback: () => void): void;',
+        "  on(name: string, callback: (name: string) => void): void;",
+        "}",
+        "export declare class DerivedEmitter extends Emitter {",
+        "  constructor();",
+        '  on(name: "a", callback: () => void): void;',
+        '  on(name: "b", callback: () => void): void;',
+        "  on(name: string, callback: (name: string) => void): void;",
+        "  extra(): void;",
+        "}",
+      ].join("\n"),
+    );
+    // Both carry the same keyed names, so the override stays consistent.
+    expect(dart.split("on_a").length - 1).toBe(2);
+    expect(dart.split("on_b").length - 1).toBe(2);
+    expect(dart).toContain("extra");
+  });
+
+  test("a top-level function group keys like methods", async () => {
+    const dart = await jsInterop(
+      [
+        'export declare function emit(name: "a", callback: () => void): void;',
+        'export declare function emit(name: "b", callback: () => void): void;',
+        "export declare function emit(name: string, callback: (name: string) => void): void;",
+      ].join("\n"),
+    );
+    expect(dart).toContain("emit_a");
+    expect(dart).toContain("emit_b");
+    expect(dart).toContain("emit_3");
+    expect(dart).not.toContain("emit_1");
+  });
+
+  test("a union of literals does not key", async () => {
+    const dart = await jsInterop(
+      [
+        "export declare class Union {",
+        "  constructor();",
+        '  on(name: "u" | "v", callback: () => void): void;',
+        '  on(name: "u", callback: () => void): void;',
+        "}",
+      ].join("\n"),
+    );
+    expect(dart).not.toContain("on_u");
+    expect(dart).toContain("on_1");
+    expect(dart).toContain("on_2");
+  });
+
+  test("a literal resolved through a type alias keys", async () => {
+    const dart = await jsInterop(
+      [
+        'type ZoneName = "zonked";',
+        "export declare class Zones {",
+        "  constructor();",
+        "  on(name: ZoneName, callback: () => void): void;",
+        '  on(name: "calmed", callback: () => void): void;',
+        "}",
+      ].join("\n"),
+    );
+    expect(dart).toContain("on_zonked");
+    expect(dart).toContain("on_calmed");
+  });
+
+  test("empty, invalid and reserved keys fall back", async () => {
+    const dart = await jsInterop(
+      [
+        "export declare class Invalid {",
+        "  constructor();",
+        '  on(name: "", callback: () => void): void;',
+        '  on(name: "3d", callback: () => void): void;',
+        '  on(name: "class", callback: () => void): void;',
+        '  on(name: "valid", callback: () => void): void;',
+        "}",
+      ].join("\n"),
+    );
+    expect(dart).toContain("on_1");
+    expect(dart).toContain("on_2");
+    expect(dart).toContain("on_3");
+    expect(dart).toContain("on_valid");
+  });
+
+  test("an overload without the keying position does not make the group key", async () => {
+    const dart = await jsInterop(
+      [
+        "export declare class Sparse {",
+        "  constructor();",
+        '  on(name: "x", callback: () => void): void;',
+        "  on(): void;",
+        "}",
+      ].join("\n"),
+    );
+    expect(dart).not.toContain("on_x");
+    expect(dart).toContain("on_1");
+    expect(dart).toContain("on_2");
+  });
+
+  test("constructors keep the factory overload scheme", async () => {
+    const dart = await jsInterop(
+      [
+        "export declare class Widget {",
+        '  constructor(name: "small");',
+        '  constructor(name: "large", scale: number);',
+        "}",
+      ].join("\n"),
+    );
+    // The `<name>_<key>` scheme does not apply to constructors' factories.
+    expect(dart).not.toContain("Widget_small");
+    expect(dart).toContain("Widget.overload2");
+  });
+
+  test("two supertypes' same keyed names are restated under those names (D-50)", async () => {
+    await withTestProgram(
+      {
+        "left.d.ts": [
+          "export interface TickLeft {",
+          '  on(name: "tick", callback: () => void): void;',
+          '  on(name: "tock", callback: () => void): void;',
+          "}",
+        ].join("\n"),
+        "right.d.ts": [
+          "export interface TickRight {",
+          '  on(name: "tick", callback: () => void): void;',
+          '  on(name: "tock", callback: () => void): void;',
+          "}",
+        ].join("\n"),
+        "entry.d.ts": [
+          'import { TickLeft } from "./left";',
+          'import { TickRight } from "./right";',
+          "export interface Ticker extends TickLeft, TickRight {}",
+        ].join("\n"),
+      },
+      { target: "js_interop" },
+      ({ dart }) => {
+        const ticker = dart.get("entry.d.ts")!;
+        // Ticker declares neither name itself, so it restates both from the
+        // nearest provider — under the keyed names its supertypes emit.
+        expect(ticker).toContain("on_tick");
+        expect(ticker).toContain("on_tock");
+      },
+    );
+  });
+
+  test("package:js output keeps the numbered names (byte-identical)", async () => {
+    const result = await Transpiler.transpileFromString(eventGroup, {
+      fileName: "/probe.d.ts",
+      target: "package:js",
+    });
+    expect(result.errors).toEqual([]);
+    expect(result.content).toContain("on_1");
+    expect(result.content).toContain("on_2");
+    expect(result.content).toContain("on_3");
+    expect(result.content).not.toContain("on_a");
+    expect(result.content).not.toContain("on_b");
+  });
+});

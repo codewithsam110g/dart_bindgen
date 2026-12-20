@@ -173,10 +173,10 @@ the amount of code it writes.
   and its run in a context without Node globals, memory-equals-disk, and building, packing and using the package
   (`npm pack` must be on `PATH`).
 - **Current gate counts** (re-measured at every milestone close; drift is a finding — `CA-21`; last measured
-  2026-12-20, `2.0.0` `I-11` merge; the stress figures re-measured by `STR` the same day): suite 1,141 passed /
-  137 skipped (`test/cli.test.ts` bundles the CLI into the git-ignored `output/` and spawns it, ~1 s; the skips are the
+  2026-12-20, `2.0.0` `OVL` merge; the stress figures re-measured by `STR` the same day): suite 1,156 passed /
+  139 skipped (`test/cli.test.ts` bundles the CLI into the git-ignored `output/` and spawns it, ~1 s; the skips are the
   opt-in tiers run by their own commands: Dart gate 37 [16 package:js + 21 js_interop incl. dart2wasm & Wasm runtime
-  probe], e2e 6 [3 per target], S2 2, S3 2, stress 2, parity 85, browser 2 [the Chrome run, and the check that Chrome exists where CI asks for it], the three.js watch sequence 1; the unreadable-file test also skips
+  probe], e2e 6 [3 per target], S2 2, S3 2, stress 2, parity 87, browser 2 [the Chrome run, and the check that Chrome exists where CI asks for it], the three.js watch sequence 1; the unreadable-file test also skips
   when run as root); e2e 6/6; incremental 39/39; S2 2/2; S3 2/2; S4 54/54; S5 fixture 3/3; Dart gate 37/37; conformance
   67/90 parity + 16 improved + 2 differ + 5 out of scope; h3 golden 63/63; stress
   1,744/1,744 files in each target (one run per file per target; 728 empty outputs per target, barrels and
@@ -188,8 +188,8 @@ the amount of code it writes.
   `MEMBER_KIND_CONFLICT` 1, `PUBLIC_NAME_UNAVAILABLE` 1; `js_interop` 3,132: `AUGMENTATION_MEMBER_UNSUPPORTED` 2,300,
   `HERITAGE_DROPPED` 774, `CONSTRUCT_SIGNATURE_UNSUPPORTED` 46, `HERITAGE_CYCLE` 3,
   `CONSTRUCTOR_TYPE_PARAMETER_DEGRADED` 3, `AMBIENT_MODULE_UNROOTED` 2, `HERITAGE_GENERIC_CONFLICT` 2,
-  `HERITAGE_OVERLAP` 1, `PUBLIC_NAME_UNAVAILABLE` 1); parity 85/85
-  (31 fixture sets × 2 targets, the 90 conformance inputs × 2 targets, 19 CLI command lines byte-identical in stdout,
+  `HERITAGE_OVERLAP` 1, `PUBLIC_NAME_UNAVAILABLE` 1); parity 87/87
+  (32 fixture sets × 2 targets, the 90 conformance inputs × 2 targets, 19 CLI command lines byte-identical in stdout,
   stderr, exit code and files, one of them depending on the working directory's type roots); browser 1/1 (h3, Leaflet and Leaflet with geojson linked, both targets, 82–161 ms each). The
   protected S3 input floor is 2,530 declarations. Coverage (v8, `output/coverage/`) ~93 % lines (93.4 %), 83 % branches, no threshold.
 - **Test tiers:** `simple` (sanity) · `smoke` (3 files, byte-exact snapshots) · `conformance` (90 js_facade_gen cases +
