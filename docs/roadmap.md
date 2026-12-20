@@ -28,7 +28,7 @@ per-stage metrics are in [history/plan-s0-s6.md](history/plan-s0-s6.md) (Trackin
 | I-10 | Only unresolved references reported (`2.0.0`) | The resolution report stops listing references TypeScript resolved (I-10) — brief [milestones/I-10.md](milestones/I-10.md), Qwen4 | In progress |
 | STR | The stress tier covers `dart:js_interop` (`2.0.0`) | The 1,729-file corpus survives in both outputs — brief [milestones/STR.md](milestones/STR.md), Qwen4 | In progress |
 | WIN | The gate on Windows (`2.0.0`) | Full gate, parity, stress, real packages and the D-51 symlink tests on `winbox`; findings registered — brief [milestones/WIN.md](milestones/WIN.md), Qwen4 | In progress |
-| BND | Ready-made bindings at the `2.0.0` launch | The 26 tested libraries (or the subset that meets D-47's bar) installable with `dart pub` from the site, each reproducible, attested and runtime-tested; separate repository `dart_bindgen-bindings` (D-47) | Planned |
+| BND | Ready-made bindings at the `2.0.0` launch | The 26 tested libraries (or the subset that meets D-47's bar) installable with `dart pub` from the site, each reproducible, attested and runtime-tested; separate repository `dart_bindgen-bindings` (D-47, D-52) — brief [BND-1](milestones/BND-1.md): the pipeline end to end for three libraries, local first | In progress |
 | API-W | Watch session API (`2.1.0`) | A public incremental build session; the CLI's `-w` moves onto it, so the CLI uses nothing internal (D-40) | Planned |
 | L1 | Checker-evaluated utility types | `Record`, `Omit`, `Pick` and mapped types resolve to precise shapes where provable, replacing named fallbacks | Planned |
 | L2 | External-module augmentations | Emit them (modeled and visibly suppressed today) | Planned |
