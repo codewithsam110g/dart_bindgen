@@ -27,11 +27,14 @@ down first.
 - **Planner** (the main session, on the model the user picks for it): designs, keeps `docs/` authoritative, writes
   briefs, reviews implementation diffs and verification output, reports to the user, merges. Makes small changes itself
   (a few files, no new design, reviewable in one sitting) instead of spawning an agent (D-33).
-- **Implementer** (subagent `implementer`; its model and default effort are set in its agent file): implements exactly
-  one brief. One agent is kept for a whole milestone section, so context carries across rounds (small follow-ups go back
+- **Implementer** (subagent `implementer`; the models below are this project's choice and override its agent file):
+  implements exactly one brief. One agent is kept for a whole milestone section, so context carries across rounds (small follow-ups go back
   to it via SendMessage). Each new section gets a fresh agent. A brief may name a different effort (`high` for light
   work); the planner passes it when spawning. The same implementer may run as its own thread when the user wants to
   watch or steer it.
+- **Models in this project** (set by the user, 2026-12-22): the planner is Opus 5.6; small to mid briefs go to
+  Sonnet 5.6 at medium effort, big or hard ones to Opus 5.6 at low effort. The planner names the model and effort when
+  spawning and in the brief's Implementer line. Another model only when the user asks for it.
 - **Outside auditor and architect** (Codex): audits into the git-ignored `/audit/` (taken in with
   `/d3-audit intake`), design dossiers into the git-ignored `/dossier/`. It may also make small standalone changes when
   the user asks (its `$d3-change` follows this file), never while an implementer round is open.
