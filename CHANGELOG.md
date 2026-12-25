@@ -11,9 +11,10 @@ All notable changes to this project will be documented in this file.
   and `package:web` bindings, which compile with dart2js and dart2wasm. Projects
   that rely on js_facade_gen-style `package:js` output pass `--target package:js`
   (or `target: "package:js"`): it keeps the shape 1.x produced by default.
-  Output that compiled with 1.x is unchanged apart from the generated names
-  (D-42) and members that used to be a bare `dynamic` (D-53); output that did
-  not compile now does (D-44).
+  Output that compiled with 1.x changes in three ways: the generated names
+  (D-42), members that used to be a bare `dynamic` (D-53), and libraries that
+  re-export a class, which now export its extension and statics too (D-62).
+  Output that did not compile now does (D-44).
 
 - `dart:js_interop` output names an overload that TypeScript tells apart by a
   string literal after that literal (D-57): matter-js's
@@ -50,7 +51,6 @@ All notable changes to this project will be documented in this file.
   diagnostic (`HERITAGE_KIND_CONFLICT`, `HERITAGE_MEMBER_CONFLICT`,
   `HERITAGE_CYCLE`, `BOUND_WIDENED` and others, D-48, D-49), and a member whose
   Dart type differs from its TypeScript declaration says so in a doc comment.
-  Output that compiled with `1.1.1` is unchanged.
 - A declaration written with an initializer instead of a type annotation keeps
   its type (I-04, D-53). `readonly canBundle = true;` and `declare const
   LIMIT = 10;` used to come out as a bare `dynamic` (`package:js`) or `JSAny?`
@@ -125,15 +125,14 @@ All notable changes to this project will be documented in this file.
 
 - The package's `main` is the library, no longer the command line; the
   `dart_bindgen` command is unchanged. The command line's one-shot mode now
-  runs on the public library API; its output and the generated files are
-  byte-identical to `1.1.1` apart from the generated-name change below and
-  the `package:js` fixes above, which change only output that did not compile
-  before (checked by `pnpm test:parity`).
+  runs on the public library API. Every generated file that differs from
+  `1.1.1` beyond the name change below is listed with its reason, and
+  `pnpm test:parity` checks the rest byte for byte.
 - Generated Dart says `dart_bindgen` instead of `dartify` (D-42): the shared
   support library is `dart_bindgen_support.dart` (was `dartify_support.dart`),
   with its `library` line and import prefix, and a file whose name is not a
   Dart identifier gets `library dart_bindgen_<name>` (was `dartify_<name>`).
-  Nothing else in the output changes. Regenerate into a clean folder, or delete
+  Regenerate into a clean folder, or delete
   the old `dartify_support.dart` after regenerating.
 
 - The project's public name is `dart_bindgen` everywhere (D-38): the GitHub

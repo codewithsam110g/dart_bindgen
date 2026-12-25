@@ -47,6 +47,8 @@ bindings, regenerate them and update the calls listed below.
   typings re-export (chart.js's `Chart`), and konva's and jQuery's entry
   libraries are written. Casts between `Container` and `Container_2`, or imports
   of a deeper library to reach a class, can go.
+- **Re-exported classes bring their extension and statics.** Importing a class
+  through an index library now gives you all of its members.
 - **Packages behind a symlink are read once** (pnpm, `/tmp` on macOS). Their
   dependency libraries no longer land under `private/...`, so imports of those
   paths change.

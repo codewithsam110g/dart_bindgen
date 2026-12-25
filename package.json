@@ -1,6 +1,6 @@
 {
   "name": "dart_bindgen",
-  "version": "1.1.1",
+  "version": "2.0.0",
   "description": "A modern, type-safe code generator to create Dart JS-interop bindings from TypeScript .d.ts files.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
