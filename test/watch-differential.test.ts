@@ -2,6 +2,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
 import { afterAll, describe, expect, test } from "vitest";
+import { toCorePath } from "../src/api/node";
 import { Transpiler } from "../src/transpiler";
 import { WatchBuild, WatchSession } from "../src/watch";
 import { LinkReport } from "../src/engine/phase/linkerPhase";
@@ -1660,8 +1661,9 @@ declare namespace AppDep {
         expect([...build.files.values()].map((file) => file.content).join("\n"), what).toContain(text);
       };
       await session.build();
-      expect(session.linkPaths()).toContain(join(root, link));
-      if (through) expect(session.linkPaths()).toContain(join(root, through));
+      // The session's paths have `/` on Windows too (D-40).
+      expect(session.linkPaths()).toContain(toCorePath(join(root, link)));
+      if (through) expect(session.linkPaths()).toContain(toCorePath(join(root, through)));
       expect(session.readsThrough(join(opened, link))).toBe(true);
       expect(session.readsThrough(join(opened, "proj/other"))).toBe(false);
       unlinkSync(join(root, link));

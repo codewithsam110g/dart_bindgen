@@ -17,7 +17,7 @@ stops.
 
 1. Build and inspect what will ship: `pnpm build && npm pack --dry-run`. The tarball lists `dist/` (`cli.js`, the two
    library entries `index.js` and `node.js`, their declarations and shared chunks), `package.json`, `README.md`,
-   `LICENSE` and nothing from `src/`, `test/` or `def_files/` (14 files, about 740 kB unpacked, for `2.0.0`).
+   `LICENSE` and nothing from `src/`, `test/` or `def_files/` (14 files, about 780 kB unpacked, for `2.0.0`).
 2. Smoke-test the packed tarball outside the repository:
    ```sh
    npm pack && mkdir -p /tmp/dbg && cd /tmp/dbg && npm init -y && npm install <repo>/dart_bindgen-<version>.tgz
