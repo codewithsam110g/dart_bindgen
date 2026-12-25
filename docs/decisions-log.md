@@ -551,9 +551,17 @@ D-05–D-15 is in [history/plan-s0-s6.md](history/plan-s0-s6.md).
 - **Ref:** [HG-12](hardening/milestones/HG-12.md), [audit 05](hardening/audits/05-closing-01ceeb2/README.md)
 
 ### D-66: What a library's `export *` hides is read from TypeScript's export tables
-- **Status:** Accepted
+- **Status:** Refined by D-67
 - **Scope:** area: emitter
 - **Date:** 2026-12-25
 - **Decision:** **Refines D-65.** Every Dart name a star brings is followed to its declaration and the TypeScript name it is written under, and that pair is looked up in what the module exports. (1) A pair the module exports is visible, and wins its Dart name against anything that is not. (2) A name the star's target exports and this module does not, because it declares or lists another one or because two stars disagree, is hidden under every spelling. (3) Anything else stays visible: an unexported type a signature uses, a namespace's member (an explicit export does not hide those). An unexported value gives its Dart name to an exported declaration; an unexported type keeps it. D-65 point 2 is for overloads: another declaration that its library had to rename keeps its TypeScript name in an export list. A list that names something ambiguous gets the first star's declaration, as in the checker.
 - **Why:** `hide` lists were built from spellings and from lists of special cases; in random programs checked against TypeScript one in three lost an exported name. pixi.js gets `System` and `MaskMode` back; nothing else in the 26 packages changes. Turned down: letting an unexported type give way too (it would rename a type maplibre-gl's signatures show, I-25).
 - **Ref:** [HG-12](hardening/milestones/HG-12.md), `resolveExports` in `src/engine/emitter/packagejs/index.ts`, `test/decl/export-names.test.ts`
+
+### D-67: A public name belongs to the public declaration
+- **Status:** Accepted
+- **Scope:** area: emitter
+- **Date:** 2026-12-25
+- **Decision:** **Refines D-66, replacing its rule that an unexported type keeps its name; extends the `JS$` rule for a type and a value of one name.** A Dart name that TypeScript exports from a module belongs to that export. Anything else the library writes gives way, whatever it is, and only where the two clash. (1) A private interface or type alias that TypeScript calls identical to the public declaration is not written: every use of it is a use of the public one. (2) Any other private declaration is `Name$private`, with a doc comment that names its file and says it is not the exported `Name`. (3) A namespace's member is qualified by its namespace first (`B_Point`), as it already is inside one file. (4) A type dart_bindgen makes up (`StringOrNum`, `Anon_…`) and an overload take the next free number. (5) A class and a function of one name: the class is `Name`, the function `JS$Name`, as for any type and value of one name. (6) After a render every name a module exports is followed to its declaration, and one that does not lead there is the diagnostic `EXPORT_NOT_REACHABLE`.
+- **Why:** a private type hid a public one of the same name in every combination tried, and in maplibre-gl (`Point2D`, I-25); its main class came out as `Point_2` beside a function of that name. A number says nothing to a reader. Turned down: `Name_2` (the user: awkward, since users see only the public one); a hash (unreadable); Dart's private `_Name` (a caller could not create a value a public signature takes); renaming every private type, or writing them to another file (it changes output that works, for a rare clash); leaving it for a later version (names freeze at `2.0.0`).
+- **Ref:** [I-25](milestones/I-25.md)
