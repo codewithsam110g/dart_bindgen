@@ -1,6 +1,6 @@
 import { ChildProcess, spawn, spawnSync } from "child_process";
 import { existsSync, symlinkSync } from "fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -500,6 +500,71 @@ describe("watch mode reports like a one-shot run", () => {
       await until(mainHas("show Dep"), "main.dart after the reinstall");
       await rm(join(root, "proj/node_modules/pkg"));
       await until(mainHas("typedef Dep"), "main.dart without the package, after the reinstall");
+    } finally {
+      child.kill("SIGTERM");
+      await new Promise((done) => child.once("exit", done));
+    }
+  }, 90_000);
+
+  // The same for a link no package lookup resolves, and for a plain folder, in a project opened as it is and through a
+  // link (`/tmp` on macOS is one). Every step ends at what a cold build writes.
+  test.skipIf(process.platform === "win32").each([
+    ["opened by its real path", "."],
+    ["opened through a link", "opened"],
+  ])("a linked folder and a plain one that leave, return or lead elsewhere rebuild, %s", async (_, opened) => {
+    const root = await project({
+      "store/one/index.d.ts": "export interface Dep { one: number }\n",
+      "store/two/index.d.ts": "export interface Dep { two: number }\n",
+      "proj/sub/deep/index.d.ts": "export interface Plain { x: number }\n",
+      "proj/main.d.ts": [
+        'import { Dep } from "./vendor/pkg";',
+        'import { Far } from "../far/pkg";',
+        'import { Plain } from "./sub/deep";',
+        "export declare const d: Dep;",
+        "export declare const f: Far;",
+        "export declare const p: Plain;\n",
+      ].join("\n"),
+      "store/far/index.d.ts": "export interface Far { far: number }\n",
+      "proj/vendor/.keep": "",
+      "far/.keep": "",
+    });
+    if (opened !== ".") symlinkSync(root, join(root, opened));
+    const link = (from: string, to: string) => symlinkSync(join(root, to), join(root, from));
+    link("proj/vendor/pkg", "store/one");
+    link("far/pkg", "store/far");
+    const args = (out: string) => ["-d", join(root, opened, "proj/main.d.ts"), "-o", join(root, out)];
+    const text = async (out: string) => {
+      const files = (await readdir(join(root, out), { recursive: true })).filter((file) => file.endsWith(".dart")).sort();
+      return (await Promise.all(files.map(async (file) => `${file}\n${await readFile(join(root, out, file), "utf8")}`))).join("\n");
+    };
+    let stdout = "";
+    const child: ChildProcess = spawn(process.execPath, [cli, ...args("watched"), "-w"], { cwd: root });
+    child.stdout!.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+    let count = 0;
+    const step = async (what: string, expected: string, change: () => Promise<unknown> | void) => {
+      await change();
+      const cold = `cold-${count++}`;
+      expect(run(root, ...args(cold)).status).toBe(0);
+      const wanted = await text(cold);
+      expect(wanted, what).toContain(expected);
+      await until(async () => (await text("watched").catch(() => "")) === wanted, what);
+    };
+    try {
+      await until(() => stdout.includes("Watching"), "the initial build");
+      await step("the link is removed", "typedef Dep", () => rm(join(root, "proj/vendor/pkg")));
+      await step("the link is back", "get one", () => link("proj/vendor/pkg", "store/one"));
+      await step("the link leads elsewhere", "get two", async () => {
+        await rm(join(root, "proj/vendor/pkg"));
+        link("proj/vendor/pkg", "store/two");
+      });
+      await step("a file behind the link is edited", "get three", () =>
+        writeFile(join(root, "store/two/index.d.ts"), "export interface Dep { three: number }\n"),
+      );
+      await step("a link outside the inputs is removed", "typedef Far", () => rm(join(root, "far/pkg")));
+      await step("and is back", "get far", () => link("far/pkg", "store/far"));
+      await step("the plain folder is moved away", "typedef Plain", () => rename(join(root, "proj/sub"), join(root, "away")));
+      await step("and back", "get x", () => rename(join(root, "away"), join(root, "proj/sub")));
+      await step("the plain folder is removed", "typedef Plain", () => rm(join(root, "proj/sub"), { recursive: true }));
     } finally {
       child.kill("SIGTERM");
       await new Promise((done) => child.once("exit", done));

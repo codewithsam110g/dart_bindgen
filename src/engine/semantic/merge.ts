@@ -669,16 +669,12 @@ function mergeNamedMembers<T extends NamedMember>(
 ): T[] | undefined {
   const compared = (member: T): string => {
     const { isOptional = false, isReadonly = false } = member as Partial<IRProperties>;
-    let type = typeOf(member);
-    if (isOptional && type.isNullable && !/\bnull\b/.test(type.originalText ?? "null")) {
-      type = { ...type, isNullable: false };
-    }
     return JSON.stringify([
       isOptional,
       isReadonly,
       member.isAbstract,
       comparedVisibility(member.visibility) ?? null,
-      identity(type),
+      identity(typeOf(member), isOptional),
     ]);
   };
   const byKey = new Map<string, T>();

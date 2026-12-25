@@ -23,17 +23,24 @@ export function displayPath(file: string, cwd: string = process.cwd()): string {
  * (`def_files/x.d.ts`, `./matter`) is shown as given, which is what 1.1.1
  * showed too. POSIX needs no conversion: its native paths are the core's.
  *
- * A line does not mark where a path ends, and a path may hold spaces: a file is
- * read up to its extension, anything else up to the next space.
+ * A line does not mark where a path ends, and a path may hold spaces: a quoted
+ * one is read up to its quote, a file up to its extension, any other path on a
+ * drive or a share up to the next colon, comma, bracket or quote.
  */
 export function nativePathsInLine(line: string, platform: NodeJS.Platform = process.platform): string {
   if (platform !== "win32") return line;
   const native = (path: string) => path.replace(/\//g, "\\");
-  // A root, then a name: `///` in a quoted directive is not a path.
-  const root = String.raw`(?:[A-Za-z]:\/|\/\/?(?=[^\/\s]))`;
-  const file = String.raw`.*?\.(?:[cm]?ts|dart|json)(?=$|[:,)\s])`;
+  // A root, then a character a name can hold: neither the `///` nor the `/>`
+  // of a quoted directive is a path.
+  const name = String.raw`(?=[^\/\s<>"'|?*:])`;
+  const volume = String.raw`(?:[A-Za-z]:\/|\/\/${name})`;
+  const file = String.raw`.*?\.(?:[cm]?ts|dart|json)(?=$|[:,)\s"'])`;
   return line.replace(
-    new RegExp(String.raw`(^|[\s(])(${root}(?:${file}|\S*))`, "g"),
-    (_, before: string, path: string) => before + native(path),
+    new RegExp(
+      String.raw`(["'])(${volume}.*?)\1|(^|[\s(])((?:${volume}|\/${name})${file}|${volume}[^:,()"'<>]*|\/${name}\S*)`,
+      "g",
+    ),
+    (_, quote: string | undefined, quoted: string, before: string, path: string) =>
+      quote === undefined ? before + native(path) : quote + native(quoted) + quote,
   );
 }

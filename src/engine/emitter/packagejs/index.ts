@@ -25,10 +25,11 @@ import {
   emitVariable,
 } from "./declarations";
 import { declaredMemberNames, isJsPropertyPath, jsPath, NOMINAL } from "./declarations";
+import { ExportNames } from "./exportNames";
 import { LibraryPlan, siblingUri } from "./library";
 import { EXPORTS_MARKER, IMPORT_CLOSE, IMPORT_OPEN, IMPORT_SEP, SUPPORT_CLOSE, SUPPORT_OPEN } from "./markers";
 import { ProgramIndex, sdkAugmentation, unhideTopLevelNames } from "./program";
-import { ExplicitReExport, planPublicNames, ReExport } from "./publicNames";
+import { ExportAlias, planPublicNames, ReExport } from "./publicNames";
 import { needsRuntimePath, planRoutes, RoutePlan, umdRootOf } from "./routes";
 import { commentLines, dartString } from "./text";
 import { EmitContext } from "./types";
@@ -72,11 +73,11 @@ export function createPackageJsBackend(options: PackageJsOptions = {}): Backend 
     ): Map<string, RenderedLibrary> {
       if (inputs.length === 0) return new Map();
       // js_facade_gen's spelling of a name Dart would make private (HD-30).
-      const names = unhideTopLevelNames(inputs[0].program.symbols, (hidden) => `JS$${hidden}`);
-      const index = new ProgramIndex(inputs[0].program.symbols, inputs[0].outputPathOfFile, {
-        names,
-        unhidden: new Set(names.keys()),
-      });
+      const { program, outputPathOfFile } = inputs[0];
+      const spelled = unhideTopLevelNames(program.symbols, (hidden) => `JS$${hidden}`);
+      const exports = exportNamesOf(program, outputPathOfFile.keys(), spelled);
+      const names = new Map([...spelled, ...exports.settle()]);
+      const index = new ProgramIndex(program.symbols, outputPathOfFile, { names, exports });
       // Paths depend on other files' export lists, so they are planned once per
       // render over the whole program (HD-17).
       const routes = planRoutes(inputs[0].program, options.jsRoot, options.rootIsDefault);
@@ -111,16 +112,16 @@ export function createPackageJsBackend(options: PackageJsOptions = {}): Backend 
           publicNames: new Set(SUPPORT_PUBLIC_NAMES),
           declarations: noDeclarations(),
           reExports: [],
-          explicit: [],
+          aliases: new Map(),
           comments: [],
           volatile: false,
           routeKey: "",
         });
       }
       const settled = settleReExports(drafts);
-      const hidden = resolveExports(settled.drafts, settled.explicit);
+      const hidden = resolveExports(settled, index.exports);
       const result = new Map<string, RenderedLibrary>();
-      for (const [file, draft] of settled.drafts) {
+      for (const [file, draft] of settled) {
         const exportLines = [
           ...draft.reExports
             .map((directive) => formatExport(directive, hidden.get(file)?.get(directive.uri) ?? []))
@@ -141,6 +142,15 @@ export function createPackageJsBackend(options: PackageJsOptions = {}): Backend 
   };
 }
 
+/** Who exports what in the program, over the names its declarations have so far. */
+export function exportNamesOf(
+  program: LibraryInput["program"],
+  files: Iterable<string>,
+  spelled: ReadonlyMap<SymbolFacet, string>,
+): ExportNames {
+  return new ExportNames(program, [...files], (facet) => spelled.get(facet) ?? facet.ir.dartName ?? facet.ir.name);
+}
+
 export interface LibraryDraft extends RenderedLibrary {
   publicNames: Set<string>;
   /**
@@ -150,8 +160,8 @@ export interface LibraryDraft extends RenderedLibrary {
    */
   declarations: DeclaredNames;
   reExports: ReExport[];
-  /** What the module's own export lists re-export by name (I-17). */
-  explicit: ExplicitReExport[];
+  /** The names it declares for what its lists give another TypeScript name. */
+  aliases: ReadonlyMap<string, ExportAlias>;
   /** Lines after the `export` directives (`export * as ns` pointers, HD-19). */
   comments: string[];
   /** States public names, which depend on other files: never served from the cache. */
@@ -202,13 +212,9 @@ export function recordDeclaration(
  * that all of them are rendered. The drafts may be a watch session's cached
  * ones, so they are copied, not changed.
  */
-export function settleReExports(drafts: ReadonlyMap<string, LibraryDraft>): {
-  drafts: Map<string, LibraryDraft>;
-  explicit: Map<string, Map<string, string>>;
-} {
+export function settleReExports(drafts: ReadonlyMap<string, LibraryDraft>): Map<string, LibraryDraft> {
   const namesOf = (file: string, name: string) => [...(drafts.get(file)?.declarations.byName.get(name) ?? [])];
   const settled = new Map<string, LibraryDraft>();
-  const explicit = new Map<string, Map<string, string>>();
   for (const [file, draft] of drafts) {
     settled.set(file, {
       ...draft,
@@ -221,19 +227,8 @@ export function settleReExports(drafts: ReadonlyMap<string, LibraryDraft>): {
         return show.size > 0 ? [{ ...directive, show: [...show].sort() }] : [];
       }),
     });
-    const origins = new Map<string, string>();
-    const contested = new Set<string>();
-    for (const entry of draft.explicit) {
-      for (const name of namesOf(entry.file, entry.name)) {
-        // One Dart name for two declarations (TypeScript's type of one file and value of another) keeps the star rules.
-        if ((origins.get(name) ?? entry.file) !== entry.file) contested.add(name);
-        origins.set(name, entry.file);
-      }
-    }
-    for (const name of contested) origins.delete(name);
-    if (origins.size > 0) explicit.set(file, origins);
   }
-  return { drafts: settled, explicit };
+  return settled;
 }
 
 export function formatExport(directive: ReExport, hide: readonly string[]): string | undefined {
@@ -247,114 +242,127 @@ export function formatExport(directive: ReExport, hide: readonly string[]): stri
 }
 
 /**
- * Computes `hide` lists so no library exports one name from two different
- * declarations — a Dart error (`AMBIGUOUS_EXPORT`). This matches TypeScript,
- * where a name supplied by two `export *` sources is simply not exported —
- * and a name the library's own export list re-exports explicitly is exported
- * from the declaration that list names, over any star (I-17): `explicit` holds,
- * per library, each such Dart name and the file that declares it.
+ * What a library's public Dart name stands for: which declaration, and the
+ * TypeScript name it is written under (none for a namespace's member).
+ */
+interface WrittenName {
+  fqn: string;
+  as?: string;
+  /** Not the declaration's name but one that comes with it: a class's extension, a top-level static. */
+  isCompanion: boolean;
+}
+
+/** The names a library writes itself, but for the ones no TypeScript name asked for. */
+function writtenNames(file: string, draft: LibraryDraft, exports: ExportNames): Map<string, WrittenName> {
+  const written = new Map<string, WrittenName>();
+  for (const [fqn, names] of draft.declarations.bySymbol) {
+    const as = exports.writtenAs(fqn);
+    for (const name of names) written.set(name, { fqn, ...(as === undefined ? {} : { as }), isCompanion: !draft.declarations.byName.has(name) });
+  }
+  for (const [name, alias] of draft.aliases) written.set(name, { fqn: alias.fqn, as: alias.name, isCompanion: false });
+  return written;
+}
+
+/**
+ * Computes every library's `hide` lists. Dart refuses one name from two
+ * libraries (`AMBIGUOUS_EXPORT`), and knows only Dart names; which of them a
+ * library should have is TypeScript's answer, so it is read from the export
+ * tables: each visible name is followed to the declaration and the TypeScript
+ * name it is written under (`WrittenName`), and that pair is looked up (D-65).
+ *
+ * - A pair the library exports wins its Dart name against anything else a
+ *   directive brings, whether its own list names it or a star supplies it.
+ * - A name the library a star leads to exports and this one does not is one it
+ *   lists or declares itself, or one two stars disagree on: TypeScript hides
+ *   it, and so does the star, under every spelling its overloads have.
+ * - Anything else visible is no TypeScript export of the name: an unexported
+ *   type a signature uses, a namespace's member. It stays, unless it needs a
+ *   Dart name the first rule gives away or two libraries bring it.
+ *
+ * Stars may form a cycle, and what a library in one brings depends on itself:
+ * then everything is gone over again with the last round's answers, until they
+ * stay the same.
  */
 export function resolveExports(
   drafts: ReadonlyMap<string, LibraryDraft>,
-  explicit: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map(),
+  exports: ExportNames,
 ): Map<string, Map<string, string[]>> {
-  const hidden = new Map<string, Map<string, string[]>>();
-  const memo = new Map<string, Map<string, Set<string>>>();
+  let hidden = new Map<string, Map<string, string[]>>();
+  const written = new Map([...drafts].map(([file, draft]) => [file, writtenNames(file, draft, exports)]));
+  /** Per library, each visible name and the library that writes it. */
+  let memo = new Map<string, Map<string, string>>();
+  let previous = new Map<string, Map<string, string>>();
+  let cyclic = false;
   const active = new Set<string>();
 
-  const exportsOf = (file: string): Map<string, Set<string>> => {
+  const exportsOf = (file: string): Map<string, string> => {
     const cached = memo.get(file);
     if (cached) return cached;
     const draft = drafts.get(file);
-    const own = new Map<string, Set<string>>();
-    for (const name of draft?.publicNames ?? []) own.set(name, new Set([file]));
-    if (!draft || active.has(file)) return own;
+    const own = new Map<string, string>();
+    for (const name of draft?.publicNames ?? []) own.set(name, file);
+    if (!draft) return own;
+    if (active.has(file)) {
+      cyclic = true;
+      return previous.get(file) ?? own;
+    }
     active.add(file);
 
-    const declared = new Map(explicit.get(file) ?? []);
-    // The file a name's explicit re-export denotes, when the library does not
-    // declare the name itself (a declaration of its own keeps the rules below).
-    const explicitOrigin = (name: string): string | undefined =>
-      own.has(name) ? undefined : declared.get(name);
+    const table = exports.namesOf(file).names;
+    /** 2 for what TypeScript exports under this name, 1 for what comes with it, 0 for the rest. */
+    const rankOf = (name: string, origin: string): number => {
+      const entry = written.get(origin)?.get(name);
+      if (entry?.as === undefined || !table.get(entry.as)?.includes(entry.fqn)) return 0;
+      return entry.isCompanion ? 1 : 2;
+    };
+    /** Whether a star to `target` brings the name for a TypeScript name that is another declaration's here, or nobody's. */
+    const isDisplaced = (name: string, origin: string, target: string): boolean => {
+      const entry = written.get(origin)?.get(name);
+      if (entry?.as === undefined || !exports.namesOf(target).names.get(entry.as)?.includes(entry.fqn)) return false;
+      const here = table.get(entry.as);
+      // `export * as ns` and the like: no Dart name of this library's takes its place.
+      return here === undefined || (here.length > 0 && !here.includes(entry.fqn));
+    };
 
-    const provided = draft.reExports.map((directive) => {
-      const names = new Map<string, Set<string>>();
-      for (const [name, origins] of exportsOf(directive.targetFile)) {
-        if (directive.show && !directive.show.includes(name)) continue;
-        names.set(name, origins);
-      }
-      return names;
-    });
-    // The name is TypeScript's, and one of its Dart names stands for all: where
-    // the list's declaration displaces a star's, the names only the star's has
-    // (a third overload) go with it.
-    for (const names of provided) {
-      for (const [name, from] of [...names]) {
-        const origin = explicitOrigin(name);
-        if (origin === undefined || from.size !== 1 || from.has(origin)) continue;
-        for (const written of drafts.get([...from][0])?.declarations.bySymbol.values() ?? []) {
-          if (written.has(name)) for (const each of written) if (!declared.has(each)) declared.set(each, origin);
-        }
-      }
-    }
-    const origins = new Map<string, Set<string>>();
-    const sources = new Map<string, number>();
-    for (const [name, from] of own) origins.set(name, new Set(from));
-    // An explicit re-export wins over a star's contribution (I-17): the name
-    // denotes the declaration the export list names, so a star supplying
-    // another declaration cannot make it ambiguous, and only a directive
-    // reaching that declaration keeps it.
-    const kept = new Map<string, Set<string>>();
-    for (const names of provided) {
-      for (const [name, from] of names) {
-        const origin = explicitOrigin(name);
-        if (origin !== undefined) {
-          if (from.size === 1 && from.has(origin)) {
-            const set = kept.get(name) ?? new Set<string>();
-            set.add(origin);
-            kept.set(name, set);
-          }
+    const hides = new Map<string, string[]>();
+    const hide = (uri: string, name: string) => hides.set(uri, [...(hides.get(uri) ?? []), name]);
+    const brought = new Map<string, { uri: string; origin: string; rank: number }[]>();
+    for (const { uri, targetFile, show } of draft.reExports) {
+      for (const [name, origin] of exportsOf(targetFile)) {
+        if (show && !show.includes(name)) continue;
+        // A declaration of the library's own hides the name by itself.
+        if (own.has(name) || (!show && isDisplaced(name, origin, targetFile))) {
+          hide(uri, name);
           continue;
         }
-        const set = origins.get(name) ?? new Set<string>();
-        from.forEach((each) => set.add(each));
-        origins.set(name, set);
-        sources.set(name, (sources.get(name) ?? 0) + 1);
+        brought.set(name, [...(brought.get(name) ?? []), { uri, origin, rank: rankOf(name, origin) }]);
       }
     }
-    const ambiguous = new Set(
-      [...origins].filter(([name, from]) => from.size > 1 || (own.has(name) && sources.has(name))).map(([name]) => name),
-    );
-    const hides = new Map<string, string[]>();
-    draft.reExports.forEach((directive, i) => {
-      const hide = [...provided[i].keys()].filter((name) => {
-        const origin = explicitOrigin(name);
-        if (origin !== undefined) {
-          const from = provided[i].get(name)!;
-          return !(from.size === 1 && from.has(origin));
-        }
-        return ambiguous.has(name);
-      });
-      if (hide.length > 0) hides.set(directive.uri, hide);
-    });
-    if (hides.size > 0) hidden.set(file, hides);
-
     const result = new Map(own);
-    for (const [name, from] of kept) result.set(name, from);
-    for (const names of provided) {
-      for (const [name, from] of names) {
-        if (ambiguous.has(name)) continue;
-        // An explicit name is exported only through the directives above.
-        if (explicitOrigin(name) !== undefined) continue;
-        result.set(name, from);
-      }
+    for (const [name, sources] of brought) {
+      const best = sources.reduce((a, b) => (b.rank > a.rank ? b : a));
+      const unclear = best.rank === 0 && sources.some((each) => each.origin !== best.origin);
+      for (const each of sources) if (unclear || each.origin !== best.origin) hide(each.uri, name);
+      if (!unclear) result.set(name, best.origin);
     }
+    if (hides.size > 0) hidden.set(file, hides);
     active.delete(file);
     memo.set(file, result);
     return result;
   };
 
-  for (const file of [...drafts.keys()].sort()) exportsOf(file);
+  const files = [...drafts.keys()].sort();
+  const isSettled = () =>
+    files.every((file) => {
+      const [before, now] = [previous.get(file), memo.get(file)!];
+      return before?.size === now.size && [...now].every(([name, origin]) => before.get(name) === origin);
+    });
+  // A name moves along a cycle one library a round, so there are no more rounds than libraries.
+  for (let round = 0; round <= files.length; round++) {
+    for (const file of files) exportsOf(file);
+    if (!cyclic || isSettled()) break;
+    [previous, memo, hidden] = [memo, new Map(), new Map()];
+  }
   return hidden;
 }
 
@@ -521,13 +529,18 @@ function renderLibrary(
     publicNames,
     declarations,
     reExports: directives,
-    explicit: names.explicit,
+    aliases: names.aliases,
     comments: names.comments,
     // An additional public name copies a signature from the declaration's own
     // file, so such a library is never served from the cache.
     volatile: names.aliasLines.length > 0,
     routeKey: exportKeyOf(input, index, routes),
   };
+}
+
+/** The names a library's own declarations have, which depend on what it and the libraries around it export. */
+export function declaredNamesOf(input: LibraryInput, index: ProgramIndex): string[] {
+  return input.symbols.flatMap((symbol) => symbol.facets.filter((facet) => facet.emit).map((facet) => index.dartNameOf(facet)));
 }
 
 /**
@@ -539,7 +552,8 @@ function exportKeyOf(input: LibraryInput, index: ProgramIndex, routes: RoutePlan
   // Where shared support lives is part of what a library says: one library
   // declares it inline, several import it (E-40), so a library rendered under
   // the other placement is never reused (DAR-017).
-  const key = JSON.stringify([routes.keyOf(input.sourceFile), input.supportPath ?? null]);
+  // An overload's name, and an unexported declaration's, gives way to what other files export (D-65).
+  const key = JSON.stringify([routes.keyOf(input.sourceFile), input.supportPath ?? null, declaredNamesOf(input, index)]);
   if (input.moduleExports.length === 0) return key;
   const targets = input.moduleExports.flatMap((record) =>
     record.kind === "named"

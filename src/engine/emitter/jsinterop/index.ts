@@ -11,6 +11,8 @@ import {
 } from "../backend";
 import { EmittedDeclaration, isJsPropertyPath, jsPath } from "../packagejs/declarations";
 import {
+  declaredNamesOf,
+  exportNamesOf,
   declareTopLevel,
   formatExport,
   libraryName,
@@ -82,13 +84,14 @@ const JS_INTEROP_EMITTERS: PublicNameEmitters = {
 function programIndex({ program, outputPathOfFile }: LibraryInput): ProgramIndex {
   const { symbols } = program;
   const spelled = unhideTopLevelNames(symbols, publicSpelling, new Set(JS_INTEROP_CORE_NAMES));
-  const unhidden = new Set(spelled.keys());
-  const numbered = new ProgramIndex(symbols, outputPathOfFile, { names: spelled, unhidden }, hasJsInteropHostMapping);
+  const exports = exportNamesOf(program, outputPathOfFile.keys(), spelled);
+  const numbered = new ProgramIndex(symbols, outputPathOfFile, { names: spelled }, hasJsInteropHostMapping);
   const keyed = keyedTopLevelNames(numbered);
+  const settled = exports.settle((facet) => keyed.names.get(facet), (facet) => keyed.keys.get(facet));
   return new ProgramIndex(
     symbols,
     outputPathOfFile,
-    { names: new Map([...spelled, ...keyed.names]), unhidden, overloadKeys: keyed.keys },
+    { names: new Map([...spelled, ...settled]), exports },
     hasJsInteropHostMapping,
   );
 }
@@ -153,16 +156,16 @@ export function createJsInteropBackend(options: JsInteropOptions = {}): Backend 
           publicNames: new Set(SUPPORT_PUBLIC_NAMES),
           declarations: noDeclarations(),
           reExports: [],
-          explicit: [],
+          aliases: new Map(),
           comments: [],
           volatile: false,
           routeKey: "",
         });
       }
       const settled = settleReExports(drafts);
-      const hidden = resolveExports(settled.drafts, settled.explicit);
+      const hidden = resolveExports(settled, index.exports);
       const result = new Map<string, RenderedLibrary>();
-      for (const [file, draft] of settled.drafts) {
+      for (const [file, draft] of settled) {
         const exportLines = [
           ...draft.reExports
             .map((directive) => formatExport(directive, hidden.get(file)?.get(directive.uri) ?? []))
@@ -316,7 +319,7 @@ function renderLibrary(input: LibraryInput, index: ProgramIndex, options: JsInte
     publicNames,
     declarations,
     reExports: directives,
-    explicit: names.explicit,
+    aliases: names.aliases,
     comments: names.comments,
     volatile: names.aliasLines.length > 0,
     routeKey: exportKeyOf(input, index, routes),
@@ -324,7 +327,7 @@ function renderLibrary(input: LibraryInput, index: ProgramIndex, options: JsInte
 }
 
 function exportKeyOf(input: LibraryInput, index: ProgramIndex, routes: RoutePlan): string {
-  const key = JSON.stringify([routes.keyOf(input.sourceFile), input.supportPath ?? null]);
+  const key = JSON.stringify([routes.keyOf(input.sourceFile), input.supportPath ?? null, declaredNamesOf(input, index)]);
   if (input.moduleExports.length === 0) return key;
   const targets = input.moduleExports.flatMap((record) =>
     record.kind === "named"

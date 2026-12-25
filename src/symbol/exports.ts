@@ -13,6 +13,7 @@
  */
 
 import type { Symbol as ProgramSymbol, SymbolFacet } from "@/symbol";
+import { sourceFileOfFQN } from "@/symbol/fqn";
 
 /** Fields every raw record carries. */
 interface RecordBase {
@@ -135,6 +136,20 @@ export interface LinkedModuleExports {
   readonly diagnostics: readonly ModuleExportDiagnostic[];
   /** Runtime routes of every declaration reachable from an input, by FQN, in a deterministic order. */
   readonly routes: ReadonlyMap<string, readonly ExportRoute[]>;
+  /** What one file exports, name by name. Resolved when asked for. */
+  namesOf(file: string): ModuleExportNames;
+  /** The only name a declaration is exported under when that is not its own (HD-18, `aliasOnlyNames`). */
+  readonly aliasOnly: ReadonlyMap<string, string>;
+}
+
+/** Every name a file's module exports in TypeScript, `export *` followed, with the declarations it denotes. */
+export interface ModuleExportNames {
+  /** Names no declaration answers for (ambiguous between two stars, unresolved) are absent. */
+  readonly names: ReadonlyMap<string, readonly string[]>;
+  /** The names among them the module declares or lists itself: they hide what a star brings. */
+  readonly own: ReadonlySet<string>;
+  /** The same for each ambient module the file declares, limited to the file's own declarations. */
+  readonly ambient: readonly ReadonlyMap<string, readonly string[]>[];
 }
 
 const AMBIENT_PREFIX = "ambient:";
@@ -254,6 +269,8 @@ class ExportGraph {
   private readonly placements = new Map<string, Placement>();
   private readonly own = new Map<string, Map<string, OwnEntry>>();
   private readonly equalsOf = new Map<string, Resolved>();
+  /** `resolveAll`'s answers. */
+  private readonly tables = new Map<string, ReadonlyMap<string, Resolved>>();
   /** Globally visible declarations by head name (I-19): what `export = X` falls back to. */
   private readonly globals = new Map<string, string[]>();
 
@@ -469,37 +486,97 @@ class ExportGraph {
   /**
    * Every name a module exports with what it denotes: its own entries, then
    * what `export *` supplies. Own entries win over a star's; two stars that
-   * disagree make the name exported by neither (`AMBIGUOUS`). One pass over the
-   * star closure, so a barrel of hundreds of stars costs its names, not its
-   * names times its stars. `visited` stops cycles.
+   * disagree make the name exported by neither (`AMBIGUOUS`). The tables of a
+   * whole star closure are settled together, each target before the modules
+   * that star it, and kept: a module reached twice supplies its names twice,
+   * and a barrel of hundreds of stars costs its names once. A cycle of stars
+   * is gone over until nothing changes; a name only ever goes from absent to
+   * bound to ambiguous, so it ends.
    */
-  resolveAll(id: string, visited = new Set<string>()): Map<string, Resolved> {
-    const result = new Map<string, Resolved>();
-    const index = this.modules.get(id);
-    if (!index || visited.has(id)) return result;
-    visited.add(id);
-    for (const [name, entry] of this.ownEntries(index)) {
-      result.set(name, this.follow(entry, new Set([`${id}\u0000${name}`])));
+  resolveAll(id: string): ReadonlyMap<string, Resolved> {
+    const settled = this.tables.get(id);
+    if (settled) return settled;
+    const order: ModuleIndex[] = [];
+    const found = new Set<string>();
+    let cyclic = false;
+    const active = new Set<string>();
+    const visit = (each: string): void => {
+      if (active.has(each)) cyclic = true;
+      const index = this.modules.get(each);
+      if (!index || found.has(each) || this.tables.has(each)) return;
+      found.add(each);
+      active.add(each);
+      for (const target of this.starsOf(index)) visit(target);
+      active.delete(each);
+      order.push(index);
+    };
+    visit(id);
+    const tables = new Map<string, Map<string, Resolved>>();
+    for (const index of order) {
+      const own = new Map<string, Resolved>();
+      for (const [name, entry] of this.ownEntries(index)) {
+        own.set(name, this.follow(entry, new Set([`${index.id}\u0000${name}`])));
+      }
+      tables.set(index.id, own);
     }
-    const fromStars = new Map<string, Resolved>();
-    for (const record of index.records) {
-      if (record.kind !== "star") continue;
-      const target = this.targetOf(record);
-      if (!target) continue;
-      for (const [name, binding] of this.resolveAll(target, visited)) {
-        if (name === "default" || result.has(name) || !binding) continue;
-        const seen = fromStars.get(name);
-        if (seen === undefined) fromStars.set(name, binding);
-        else if (seen === AMBIGUOUS || binding === AMBIGUOUS || bindingKey(seen) !== bindingKey(binding)) {
-          fromStars.set(name, AMBIGUOUS);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const index of order) {
+        const table = tables.get(index.id)!;
+        const own = this.ownEntries(index);
+        for (const target of this.starsOf(index)) {
+          for (const [name, binding] of tables.get(target) ?? this.tables.get(target) ?? []) {
+            if (name === "default" || own.has(name) || !binding) continue;
+            const seen = table.get(name);
+            if (seen === AMBIGUOUS) continue;
+            if (seen && binding !== AMBIGUOUS && bindingKey(seen) === bindingKey(binding)) continue;
+            table.set(name, seen ? AMBIGUOUS : binding);
+            changed = true;
+          }
         }
       }
+      if (!cyclic) break;
     }
-    for (const [name, binding] of fromStars) result.set(name, binding);
-    return result;
+    for (const [each, table] of tables) this.tables.set(each, table);
+    return tables.get(id) ?? new Map();
   }
 
-  /** `ResolveExport`: what `name` exported by a module denotes. */
+  private starsOf(index: ModuleIndex): string[] {
+    return index.records.flatMap((record) => {
+      const target = record.kind === "star" ? this.targetOf(record) : undefined;
+      return target ? [target] : [];
+    });
+  }
+
+  /** See `ModuleExportNames`. */
+  namesOf(file: string): ModuleExportNames {
+    const namesIn = (id: string, keep: (fqn: string) => boolean = () => true): Map<string, readonly string[]> => {
+      const names = new Map<string, readonly string[]>();
+      for (const [name, binding] of this.resolveAll(id)) {
+        if (!binding || binding === AMBIGUOUS) continue;
+        const fqns = binding.fqns.filter(keep);
+        if (fqns.length === binding.fqns.length || fqns.length > 0) names.set(name, fqns);
+      }
+      return names;
+    };
+    const index = this.modules.get(file);
+    return {
+      names: namesIn(file),
+      own: new Set(index ? this.ownEntries(index).keys() : []),
+      ambient: [...this.modules.keys()]
+        .filter((id) => isAmbientModuleId(id) && this.modules.get(id)!.files.has(file))
+        .sort()
+        .map((id) => namesIn(id, (fqn) => sourceFileOfFQN(fqn) === file)),
+    };
+  }
+
+  /**
+   * What `name` exported by a module denotes, for an import or an export list
+   * that names it. Where two stars disagree it is the first one's, as in the
+   * checker: the name is no export of the module (`resolveAll`), but a list
+   * that asks for it gets a declaration.
+   */
   resolve(id: string, name: string, seen = new Set<string>(), synthetic = false): Resolved {
     const key = `${id}\u0000${name}`;
     if (seen.has(key)) return undefined;
@@ -513,18 +590,11 @@ class ExportGraph {
       // `import x from "m"` of an `export =` module reads the assigned value.
       return synthetic ? this.exportEquals(index) : undefined;
     }
-    let found: Binding | undefined;
-    for (const record of index.records) {
-      if (record.kind !== "star") continue;
-      const target = this.targetOf(record);
-      if (!target) continue;
+    for (const target of this.starsOf(index)) {
       const result = this.resolve(target, name, seen);
-      if (result === AMBIGUOUS) return AMBIGUOUS;
-      if (!result) continue;
-      if (found && bindingKey(found) !== bindingKey(result)) return AMBIGUOUS;
-      found ??= result;
+      if (result) return result;
     }
-    return found;
+    return undefined;
   }
 
   private follow(entry: OwnEntry, seen: Set<string>): Resolved {
@@ -733,7 +803,18 @@ export function linkModuleExports(
     if (resolved.length > 0) byFile.set(file, resolved);
   }
 
-  return { byFile, diagnostics, routes: computeRoutes(graph, inputFiles) };
+  const names = new Map<string, ModuleExportNames>();
+  return {
+    byFile,
+    diagnostics,
+    routes: computeRoutes(graph, inputFiles),
+    namesOf: (file) => {
+      let found = names.get(file);
+      if (!found) names.set(file, (found = graph.namesOf(file)));
+      return found;
+    },
+    aliasOnly: aliasOnlyNames(table, symbols),
+  };
 }
 
 function compareCodeUnits(a: string, b: string): number {

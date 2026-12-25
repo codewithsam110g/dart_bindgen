@@ -1,8 +1,9 @@
 import * as ts from "ts-morph";
-import { IRReferenceTarget, IRType, TypeKind, UnsupportedReason } from "@ir/type";
+import { IRReferenceTarget, IRType, Nullish, TypeKind, UnsupportedReason } from "@ir/type";
 import { ParseContext } from "@parser/context";
 import { sourceLocationOf } from "@parser/metadata";
 import { parseType } from "./type";
+import { combineNullish } from "./keywords";
 import { referenceOfSymbol } from "./typeRefernce";
 
 /**
@@ -84,7 +85,11 @@ function lower(resolved: ts.Type, optional: boolean): IRType {
     const value = lower(resolved.getNonNullableType(), false);
     // The text of a type with no Dart form stays the whole union's.
     if (value.kind === TypeKind.Unsupported) return unsupportedOf(oneLine(resolved.getText()));
-    return { ...value, isNullable: value.isNullable || nullable };
+    const nullish = members
+      .filter((member) => member.isNull() || (member.isUndefined() && !optional))
+      .map((member): Nullish => (member.isNull() ? "null" : "undefined"))
+      .reduce(combineNullish, value.nullish);
+    return { ...value, isNullable: value.isNullable || nullable, ...(nullish ? { nullish } : {}) };
   }
   return (
     enumReferenceOf(resolved) ??

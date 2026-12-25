@@ -1,5 +1,5 @@
 {
-  "comment": "Files that differ from dart_bindgen@1.1.1, per target, with the decision that changed them (package:js: PJS-5, D-48; js_interop: I-08, D-50; OVL (RS-32), where a literal-keyed overload is named after its literal; I-04, where a declaration written with an initializer instead of a type annotation keeps the checker's type; EXP (I-16 to I-19), where defaults bind what the runtime has, an explicit re-export is not hidden by the stars it disagrees with, a barrel whose only export is a default is written, and `export =` of a global declaration resolves; and I-20, where an interface merged with a class of one name is one Dart type, the i20 set being new with that change). HG-10 (RC2-010 to RC2-012, RC2-015, RC2-016): the hg10 sets are new with that brief. HG-9 (RC2-001 to RC2-007, RC2-018, VFY-003): the hg9 set is new with that brief, and each of its files is a shape 1.1.1 got wrong. Read by test/api/parity.test.ts. Only output that did not compile with 1.1.1 may be listed for a PJS change (D-48 rule 11); an I-04 file is listed even where 1.1.1's output compiled, because D-48 rule 11 yields to D-10 there (I-04 brief, recorded by the planner at the merge). Every other file of every corpus, the conformance cases and the CLI lines equal 1.1.1's byte for byte.",
+  "comment": "Files that differ from dart_bindgen@1.1.1, per target, with the decision that changed them (package:js: PJS-5, D-48; js_interop: I-08, D-50; OVL (RS-32), where a literal-keyed overload is named after its literal; I-04, where a declaration written with an initializer instead of a type annotation keeps the checker's type; EXP (I-16 to I-19), where defaults bind what the runtime has, an explicit re-export is not hidden by the stars it disagrees with, a barrel whose only export is a default is written, and `export =` of a global declaration resolves; and I-20, where an interface merged with a class of one name is one Dart type, the i20 set being new with that change). HG-10 (RC2-010 to RC2-012, RC2-015, RC2-016): the hg10 sets are new with that brief. HG-9 (RC2-001 to RC2-007, RC2-018, VFY-003): the hg9 set is new with that brief, and each of its files is a shape 1.1.1 got wrong. HG-12 (CL5-001 to CL5-004, CL5-006 to CL5-008): the hg12 set is new with that brief, each listed file a shape 1.1.1 got wrong. Read by test/api/parity.test.ts. Only output that did not compile with 1.1.1 may be listed for a PJS change (D-48 rule 11); an I-04 file is listed even where 1.1.1's output compiled, because D-48 rule 11 yields to D-10 there (I-04 brief, recorded by the planner at the merge). Every other file of every corpus, the conformance cases and the CLI lines equal 1.1.1's byte for byte.",
   "package:js": [
     {
       "set": "pjs",
@@ -285,6 +285,56 @@
       "set": "hg10_barrel",
       "path": "index.dart",
       "cause": "D-48 rule 6: a type argument widened to its bound (the fixture of RC2-016, whose diagnostics are not in the file)"
+    },
+    {
+      "set": "dates_shared",
+      "path": "c.dart",
+      "cause": "CL5-008 (HG-12, D-65): the class JSDate that b exports is not hidden by the generated support type of that name"
+    },
+    {
+      "set": "hg12",
+      "path": "a.dart",
+      "cause": "CL5-001 (HG-12, D-65): a made-up overload name gives way to an exported one, here to the constant fn_1 below the overloads and to b's h_1 beside them in two-stars"
+    },
+    {
+      "set": "hg12",
+      "path": "alias.dart",
+      "cause": "CL5-001 (HG-12, D-65): a made-up overload name gives way to an exported one, here to an alias of the same file"
+    },
+    {
+      "set": "hg12",
+      "path": "heritage.dart",
+      "cause": "CL5-006 (HG-12), D-49: a member of the other kind than the class above has is renamed, once, and an interface that fits the class body is kept"
+    },
+    {
+      "set": "hg12",
+      "path": "merge.dart",
+      "cause": "CL5-004 (HG-12): halves TypeScript merges are one type; 1.1.1 wrote `_2` types"
+    },
+    {
+      "set": "hg12",
+      "path": "ns-default.dart",
+      "cause": "CL5-007 (HG-12): the members of a namespace exported as default are re-exported; 1.1.1 wrote no library"
+    },
+    {
+      "set": "hg12",
+      "path": "ns-equals.dart",
+      "cause": "CL5-007 (HG-12): the members of a namespace exported with `export =` are re-exported; 1.1.1 wrote no library"
+    },
+    {
+      "set": "hg12",
+      "path": "over-star.dart",
+      "cause": "CL5-001 (HG-12, D-65): a made-up overload name gives way to an exported one the star brings; CL5-008: the listed name hides everything the star has for it"
+    },
+    {
+      "set": "hg12",
+      "path": "two-stars.dart",
+      "cause": "CL5-001 (HG-12, D-65): no star hides h_1 any more; the overloads beside it are h_1_2 and h_2"
+    },
+    {
+      "set": "hg12",
+      "path": "unrenamed.dart",
+      "cause": "CL5-002 (HG-12, D-65): an unrenamed re-export keeps the names its library wrote; 1.1.1 bound fn_2 to the first overload"
     }
   ],
   "js_interop": [
@@ -502,6 +552,56 @@
       "set": "hg9",
       "path": "types.dart",
       "cause": "RC2-005, RC2-006: no literal name equals the type's own; a Dart name two supertypes share is restated"
+    },
+    {
+      "set": "dates_shared",
+      "path": "c.dart",
+      "cause": "CL5-008 (HG-12, D-65): the class JSDate that b exports is not hidden by the generated support type of that name"
+    },
+    {
+      "set": "hg12",
+      "path": "a.dart",
+      "cause": "CL5-001 (HG-12, D-65): a made-up overload name gives way to an exported one, here to the constant fn_1 below the overloads and to b's h_1 beside them in two-stars"
+    },
+    {
+      "set": "hg12",
+      "path": "alias.dart",
+      "cause": "CL5-001 (HG-12, D-65): a made-up overload name gives way to an exported one, here to an alias of the same file"
+    },
+    {
+      "set": "hg12",
+      "path": "merge.dart",
+      "cause": "CL5-004 (HG-12): halves TypeScript merges are one type; 1.1.1 wrote `_2` types"
+    },
+    {
+      "set": "hg12",
+      "path": "ns-default.dart",
+      "cause": "CL5-007 (HG-12): the members of a namespace exported as default are re-exported; 1.1.1 wrote no library"
+    },
+    {
+      "set": "hg12",
+      "path": "ns-equals.dart",
+      "cause": "CL5-007 (HG-12): the members of a namespace exported with `export =` are re-exported; 1.1.1 wrote no library"
+    },
+    {
+      "set": "hg12",
+      "path": "object-names.dart",
+      "cause": "CL5-003 (HG-12): `toString()` beside `JS$toString` is restated under the name it hides; 1.1.1's output did not compile"
+    },
+    {
+      "set": "hg12",
+      "path": "over-star.dart",
+      "cause": "CL5-001 (HG-12, D-65): a made-up overload name gives way to an exported one the star brings; CL5-008: the listed name hides everything the star has for it"
+    },
+    {
+      "set": "hg12",
+      "path": "two-stars.dart",
+      "cause": "CL5-001 (HG-12, D-65): no star hides h_1 any more; the overloads beside it are h_1_2 and h_2"
+    },
+    {
+      "set": "hg12",
+      "path": "unrenamed.dart",
+      "cause": "CL5-002 (HG-12, D-65): an unrenamed re-export keeps the names its library wrote; 1.1.1 bound fn_2 to the first overload"
     }
   ]
 }

@@ -47,7 +47,7 @@ Measured results:
 ---
 
 The measurements above are from `1.0.0`; current figures are in the
-[README](README.md#verified-not-claimed) and [`docs/process.md`](docs/process.md).
+[README](README.md#measured-results) and [`docs/process.md`](docs/process.md).
 
 ## v2.0.0 (in progress)
 

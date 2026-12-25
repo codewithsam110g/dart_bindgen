@@ -6,6 +6,9 @@ const EXCLUDED_KEYS = new Set([
   "jsDoc",
   "dartName",
   "jsName",
+  // Nothing in Dart tells these apart; `typeIdentity` compares them itself.
+  "nullish",
+  "isReadonlyArray",
   "resolvedFQN",
   "resolvedDartName",
   "aliasName",

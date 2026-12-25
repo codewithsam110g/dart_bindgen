@@ -324,6 +324,8 @@ interface Member {
   context: JsEmitContext;
   /** For a getter, the setter of the same name its declaration has. */
   setter?: IRSetAccessor;
+  /** On a member to restate: the Dart name two supertypes give it. */
+  restated?: string;
 }
 
 interface Sink {
@@ -351,6 +353,8 @@ interface Owner {
    * getter's type: the type declares the setter too, with the getter's type.
    */
   partnerSetters?: ReadonlySet<string>;
+  /** While a member is restated (D-50): the inherited Dart name it hides, which is then its name. */
+  restated?: string;
 }
 
 function ownerObject(owner: Owner): string {
@@ -362,11 +366,30 @@ function ownerObject(owner: Owner): string {
 
 /** The Dart name a member is written with: its literal-keyed overload name (RS-32), or its own, or `JS$name` when every Dart object has it (HD-28). */
 function memberName(member: IRBindingName, owner: Owner, isStatic: boolean): string {
+  if (owner.restated !== undefined) return owner.restated;
   const raw = resolveMemberName(member, owner.context);
   if (!OBJECT_MEMBERS.has(raw)) return raw;
+  let name = isStatic ? `JS$${raw}` : objectMemberName(member, raw, owner.context);
+  while (owner.used.has(name) || owner.used.has(`static:${name}`)) name = `${name}_`;
+  return name;
+}
+
+/**
+ * The name of an instance member called like one of `Object`'s: `JS$toString`,
+ * unless the type that declares it has or inherits another member really
+ * called that. One answer for the declaration and for every type below it.
+ */
+function objectMemberName(member: IRBindingName, raw: string, context: JsEmitContext): string {
+  const declaration = context.overloads?.declaringMemberOf(member, context);
   let name = `JS$${raw}`;
-  while (owner.used.has(name) || owner.used.has(`static:${name}`) || owner.instanceNames.has(name)) name = `${name}_`;
-  void isStatic;
+  if (!declaration) return name;
+  const taken = memberDartNames(declaration, context, false);
+  // A static written above it takes its name first.
+  const written = [...declaration.properties, ...declaration.methods, ...declaration.getAccessors, ...declaration.setAccessors];
+  for (const above of written.slice(0, written.findIndex((each) => each === member))) {
+    if (above.isStatic) taken.add(resolveMemberName(above, context));
+  }
+  while (taken.has(name)) name = `${name}_`;
   return name;
 }
 
@@ -897,7 +920,7 @@ function emittedName(member: Member, context: JsEmitContext): string {
 
 function instanceName(member: IRBindingName, context: JsEmitContext): string {
   const raw = resolveMemberName(member, context);
-  return OBJECT_MEMBERS.has(raw) ? `JS$${raw}` : raw;
+  return OBJECT_MEMBERS.has(raw) ? objectMemberName(member, raw, context) : raw;
 }
 
 /**
@@ -991,7 +1014,7 @@ function restate(name: string, group: readonly Provided[], partnerNames: Set<str
       }
     }
   }
-  return result;
+  return result.map((member) => ({ ...member, restated: name }));
 }
 
 /**
@@ -1052,9 +1075,10 @@ function collectSetters(
   }
 }
 
-function emitRedeclared(members: readonly Member[], owner: Owner): void {
+function emitRedeclared(members: readonly Member[], type: Owner): void {
   const setters = new Set(members.filter((entry) => entry.kind === "setter").map((entry) => entry.member));
   for (const entry of members) {
+    const owner: Owner = { ...type, restated: entry.restated };
     const context: JsEmitContext = { ...entry.context, shadowed: owner.context.shadowed, needs: owner.context.needs };
     switch (entry.kind) {
       case "property":
@@ -1099,9 +1123,24 @@ function memberDartNames(declaration: Declaration, context: JsEmitContext, inclu
   return names;
 }
 
-/** Instance member Dart names a static must not take: the type's own and its supertypes'. */
+/** Instance member Dart names a static must not take: the type's own and its supertypes', `Object` names as they are written. */
 function instanceNames(declaration: Declaration, context: JsEmitContext): Set<string> {
-  return memberDartNames(declaration, context, false);
+  const names = memberDartNames(declaration, context, false);
+  if (![...OBJECT_MEMBERS].some((name) => names.has(name))) return names;
+  const seen = new Set<Declaration>();
+  const visit = (owner: Declaration): void => {
+    if (seen.has(owner)) return;
+    seen.add(owner);
+    for (const members of allOwnMembers(owner, context).values()) {
+      for (const member of members) names.add(emittedName(member, context));
+    }
+    for (const parent of parentsOf(owner)) {
+      const project = projectParent(parent, context);
+      if (project) visit(project.ir);
+    }
+  };
+  visit(declaration);
+  return names;
 }
 
 /** A context mapping a declaration's type parameters to `JSAny?`, for its statics. */

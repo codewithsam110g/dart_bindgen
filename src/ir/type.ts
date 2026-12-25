@@ -40,6 +40,9 @@ export interface IRHostTypeIdentity {
   qualifiedName: string;
 }
 
+/** What a union adds to its other members: `null`, `undefined` or both. */
+export type Nullish = "null" | "undefined" | "both";
+
 /**
  * IR structure for TypeScript .d.ts types to generate Dart bindings
  */
@@ -50,6 +53,13 @@ export interface IRType extends IRNode {
 
   // Nullability for Dart null safety
   isNullable: boolean;
+  /**
+   * Which of the two made it nullable, where the source says. Dart has one
+   * `null` for both; TypeScript's merging rule tells them apart (D-60).
+   */
+  nullish?: Nullish;
+  /** `readonly T[]`, `readonly [A, B]`: lost in Dart, but another type to TypeScript (D-60). */
+  isReadonlyArray?: boolean;
   isOptional?: boolean;
   isRestParameter?: boolean;
 

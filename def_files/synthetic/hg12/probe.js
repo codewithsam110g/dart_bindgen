@@ -1,0 +1,22 @@
+// The JavaScript the hg12 libraries bind. No key here is a name Dart invented.
+globalThis.self = globalThis;
+globalThis.on = (event) => `on ${event}`;
+globalThis.f = (x) => `f ${x}`;
+globalThis.fn = (x) => `fn ${x}`;
+globalThis.fn_1 = "constant fn_1";
+globalThis.h = (x) => `h ${x}`;
+globalThis.listen_click = () => "listen_click()";
+globalThis.g_1 = () => "g_1()";
+globalThis.h_1 = () => "h_1()";
+globalThis.pick = (kind) => `pick ${kind}`;
+globalThis.sum = (x) => `sum ${x}`;
+globalThis.other = () => "other()";
+globalThis.NS = { foo: () => "NS.foo", bar: (x) => `NS.bar ${x}`, Inner: { deep: () => "NS.Inner.deep" } };
+globalThis.both = { toString: () => "both", JS$toString: "WRONG" };
+globalThis.below = { toString: () => "below", JS$toString: "WRONG", size: 2 };
+globalThis.Named = class Named { toString() { return "a Named"; } };
+globalThis.Kind = class Kind extends globalThis.Named { static toString() { return "class Kind"; } };
+globalThis.OptAlias = class OptAlias { constructor() { this.extra = "opt"; } };
+globalThis.NullText = class NullText { constructor() { this.x = "null"; this.extra = "text"; } };
+globalThis.Base = class Base { foo() { return "foo()"; } };
+globalThis.Sub = class Sub extends globalThis.Base {};

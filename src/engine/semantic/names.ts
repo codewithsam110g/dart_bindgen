@@ -168,6 +168,11 @@ interface TopLevelEntry {
   scopeSegments: string[];
   /** The name is the declaration's public API name, so it is allocated first. */
   isPublicName: boolean;
+  /**
+   * The name is an overload's number (`fn_1`), which TypeScript does not know:
+   * it gives way to every name TypeScript does (D-65).
+   */
+  isMadeUp: boolean;
 }
 
 function allocateTopLevelNames(
@@ -208,6 +213,7 @@ function allocateTopLevelNames(
         preferred,
         scopeSegments: dartScopeSegments(facet),
         isPublicName: publicName !== undefined,
+        isMadeUp: overloadNumbers.has(facet.ir),
       };
       const file = sourceFileOfFQN(fqn);
       const entries = byFile.get(file) ?? [];
@@ -219,14 +225,16 @@ function allocateTopLevelNames(
   for (const entries of byFile.values()) {
     const used = new Set<string>();
     entries.sort((a, b) => {
-      const aScoped = a.scopeSegments.length > 0 ? 1 : 0;
-      const bScoped = b.scopeSegments.length > 0 ? 1 : 0;
+      const aScoped = a.scopeSegments.length > 0 && !a.isPublicName ? 1 : 0;
+      const bScoped = b.scopeSegments.length > 0 && !b.isPublicName ? 1 : 0;
       return (
-        Number(b.isPublicName) - Number(a.isPublicName) ||
         aScoped - bScoped ||
+        Number(a.isMadeUp) - Number(b.isMadeUp) ||
+        Number(b.isPublicName) - Number(a.isPublicName) ||
         bySourceOrder(a.facet, b.facet)
       );
     });
+    const preferred = new Set(entries.map((entry) => entry.preferred));
     for (const entry of entries) {
       const allocated = allocateName(
         entry.preferred,
@@ -236,6 +244,7 @@ function allocateTopLevelNames(
           generatedCompanionNames(entry.facet, candidate).every(
             (name) => !used.has(name),
           ),
+        preferred,
       );
       entry.facet.ir.dartName = allocated;
       entry.facet.ir.jsName = entry.facet.ir.name;
@@ -262,6 +271,8 @@ function allocateName(
   scopeSegments: readonly string[],
   used: ReadonlySet<string>,
   additionalAvailability: (candidate: string) => boolean = () => true,
+  /** Names allocated later: a suffix must not take one of them. */
+  later: ReadonlySet<string> = new Set(),
 ): string {
   const available = (candidate: string) =>
     !used.has(candidate) && additionalAvailability(candidate);
@@ -275,7 +286,7 @@ function allocateName(
     if (available(candidate)) return candidate;
   }
   let suffix = 2;
-  while (!available(`${preferred}_${suffix}`)) suffix++;
+  while (later.has(`${preferred}_${suffix}`) || !available(`${preferred}_${suffix}`)) suffix++;
   return `${preferred}_${suffix}`;
 }
 

@@ -9,6 +9,7 @@ import { IRTypeAlias } from "@ir/typealias";
 import { IRHostTypeIdentity, TypeKind } from "@ir/type";
 import { sdkMapping } from "./types";
 import { forEachIRType } from "@ir/visit";
+import type { ExportNames } from "./exportNames";
 
 /** What a resolved reference denotes on the Dart side. */
 export type TypeTarget =
@@ -33,13 +34,8 @@ export type TypeTarget =
 export interface TopLevelNaming {
   /** The Dart name of a facet the backend renames. */
   names: ReadonlyMap<SymbolFacet, string>;
-  /**
-   * The facets among `names` whose allocated name starts with `_`: Dart would
-   * make it private to its library (HD-30).
-   */
-  unhidden: ReadonlySet<SymbolFacet>;
-  /** The literal key of each overload that has one (D-57), for a second public name of it. */
-  overloadKeys?: ReadonlyMap<SymbolFacet, string>;
+  /** Which library exports what, for the names made up beside TypeScript's own (D-65). */
+  exports?: ExportNames;
 }
 
 /**
@@ -120,14 +116,10 @@ export class ProgramIndex {
     return this.naming?.names.get(facet) ?? facet.ir.dartName ?? facet.ir.name;
   }
 
-  /** Whether the declaration's allocated name was private to its library and the backend gave it a public one. */
-  isUnhidden(facet: SymbolFacet): boolean {
-    return this.naming?.unhidden.has(facet) ?? false;
-  }
-
-  /** The literal key a top-level overload is named after (D-57), before collisions with other names. */
-  overloadKeyOf(facet: SymbolFacet): string | undefined {
-    return this.naming?.overloadKeys?.get(facet);
+  /** The export names every library of the render agrees on (D-65). */
+  get exports(): ExportNames {
+    if (!this.naming?.exports) throw new Error("the program was indexed without its export names");
+    return this.naming.exports;
   }
 
   /** The emitted Dart type a resolved FQN names, if it emits one. */
