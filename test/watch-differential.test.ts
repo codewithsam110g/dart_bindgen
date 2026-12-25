@@ -1347,6 +1347,71 @@ declare namespace AppDep {
     );
   }, timeout(60_000));
 
+  /**
+   * HG-9: a barrel spells the names the declaring library writes, so an edit
+   * that only renames an overload there moves every kind of barrel of it.
+   */
+  test("barrels follow the overload names of the library they re-export (RC2-002, RC2-003)", async () => {
+    const overloads = (first: string, second: string) =>
+      `export declare function on(e: ${first}): void;\nexport declare function on(e: ${second}): void;\n`;
+    await runLeaveJoin(
+      "overload-names",
+      {
+        "a.d.ts": overloads('"click"', '"hover"'),
+        "b.d.ts": overloads('"click"', '"leave"'),
+        "named.d.ts": 'export { on } from "./a";\n',
+        "renamed.d.ts": 'export { on as listen } from "./a";\n',
+        "assigned.d.ts": 'import { on } from "./a";\nexport default on;\n',
+        "explicit.d.ts": 'export * from "./b";\nexport { on } from "./a";\n',
+      },
+      ["a.d.ts", "b.d.ts", "named.d.ts", "renamed.d.ts", "assigned.d.ts", "explicit.d.ts"],
+      [
+        {
+          name: "a literal changes",
+          write: { "a.d.ts": overloads('"click"', '"drag"') },
+          changed: ["a.d.ts"],
+          check: (dart) => {
+            expect(dart.match(/show on_click, on_drag;/g)).toHaveLength(3);
+            expect(dart).toContain("external void listen_drag(");
+          },
+        },
+        {
+          name: "the literals go",
+          write: { "a.d.ts": overloads("number", "string") },
+          changed: ["a.d.ts"],
+          check: (dart) => expect(dart.match(/show on_1, on_2;/g)).toHaveLength(3),
+        },
+        {
+          name: "a class with a static bound beside it takes the name",
+          write: {
+            "a.d.ts": "declare class Base {\n  id(): void;\n}\nexport declare class on extends Base {\n  static id(): void;\n}\n",
+          },
+          changed: ["a.d.ts"],
+          check: (dart) => expect(dart.match(/show on, on_id;/g)).toHaveLength(3),
+        },
+      ],
+    );
+  }, timeout(60_000));
+
+  /** RC2-007: whether two halves merge depends on an alias of their own file, never on one a rebuild may not see. */
+  test("a merge that compares an alias follows edits of it, in its own file and in another", async () => {
+    const box = "export declare class Box {\n  a: Text;\n}\nexport interface Box {\n  a: string;\n}\n";
+    await runLeaveJoin(
+      "merge-alias",
+      {
+        "own.d.ts": `type Text = string;\n${box}`,
+        "alias.d.ts": "export type Text = string;\n",
+        "other.d.ts": `import { Text } from "./alias";\n${box}`,
+      },
+      ["own.d.ts", "alias.d.ts", "other.d.ts"],
+      [
+        { name: "the own alias changes", write: { "own.d.ts": `type Text = number;\n${box}` }, changed: ["own.d.ts"] },
+        { name: "the imported alias changes", write: { "alias.d.ts": "export type Text = number;\n" }, changed: ["alias.d.ts"] },
+        { name: "both are back", write: { "own.d.ts": `type Text = string;\n${box}`, "alias.d.ts": "export type Text = string;\n" }, changed: ["own.d.ts", "alias.d.ts"] },
+      ],
+    );
+  }, timeout(60_000));
+
   // ~15 s of cold three.js compilations: `pnpm test:incremental` and CI.
   test.skipIf(process.env.DARTIFY_INCREMENTAL !== "1")("three.js edit sequence", async () => {
     await runCorpus("def_files/three", ["src/Three.Core.d.ts"], [

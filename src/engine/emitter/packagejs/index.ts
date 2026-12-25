@@ -4,7 +4,6 @@ import { sourceFileOfFQN } from "@/symbol/fqn";
 import { isDeclarationFileName, stripDeclarationSuffix } from "@/resolution/declarationFile";
 import { IRDeclKind } from "@ir/declaration";
 import { DART_RESERVED_WORDS } from "@engine/semantic/keywords";
-import { LinkedProgram } from "@engine/phase/linkerPhase";
 import {
   Backend,
   BackendDiagnostic,
@@ -28,8 +27,8 @@ import {
 import { declaredMemberNames, isJsPropertyPath, jsPath, NOMINAL } from "./declarations";
 import { LibraryPlan, siblingUri } from "./library";
 import { EXPORTS_MARKER, IMPORT_CLOSE, IMPORT_OPEN, IMPORT_SEP, SUPPORT_CLOSE, SUPPORT_OPEN } from "./markers";
-import { ProgramIndex, sdkAugmentation } from "./program";
-import { planPublicNames, ReExport } from "./publicNames";
+import { ProgramIndex, sdkAugmentation, unhideTopLevelNames } from "./program";
+import { ExplicitReExport, planPublicNames, ReExport } from "./publicNames";
 import { needsRuntimePath, planRoutes, RoutePlan, umdRootOf } from "./routes";
 import { commentLines, dartString } from "./text";
 import { EmitContext } from "./types";
@@ -72,7 +71,12 @@ export function createPackageJsBackend(options: PackageJsOptions = {}): Backend 
       session?: RenderSession,
     ): Map<string, RenderedLibrary> {
       if (inputs.length === 0) return new Map();
-      const index = new ProgramIndex(inputs[0].program.symbols, inputs[0].outputPathOfFile);
+      // js_facade_gen's spelling of a name Dart would make private (HD-30).
+      const names = unhideTopLevelNames(inputs[0].program.symbols, (hidden) => `JS$${hidden}`);
+      const index = new ProgramIndex(inputs[0].program.symbols, inputs[0].outputPathOfFile, {
+        names,
+        unhidden: new Set(names.keys()),
+      });
       // Paths depend on other files' export lists, so they are planned once per
       // render over the whole program (HD-17).
       const routes = planRoutes(inputs[0].program, options.jsRoot, options.rootIsDefault);
@@ -105,15 +109,18 @@ export function createPackageJsBackend(options: PackageJsOptions = {}): Backend 
           content: `${renderSupportLibrary().replace(/\n$/, "")}\n`,
           diagnostics: [],
           publicNames: new Set(SUPPORT_PUBLIC_NAMES),
+          declarations: noDeclarations(),
           reExports: [],
+          explicit: [],
           comments: [],
           volatile: false,
           routeKey: "",
         });
       }
-      const hidden = resolveExports(drafts, explicitExportOrigins(inputs[0].program));
+      const settled = settleReExports(drafts);
+      const hidden = resolveExports(settled.drafts, settled.explicit);
       const result = new Map<string, RenderedLibrary>();
-      for (const [file, draft] of drafts) {
+      for (const [file, draft] of settled.drafts) {
         const exportLines = [
           ...draft.reExports
             .map((directive) => formatExport(directive, hidden.get(file)?.get(directive.uri) ?? []))
@@ -136,13 +143,97 @@ export function createPackageJsBackend(options: PackageJsOptions = {}): Backend 
 
 export interface LibraryDraft extends RenderedLibrary {
   publicNames: Set<string>;
+  /**
+   * Every public top-level name the library writes for each of its
+   * declarations, by the declaration's Dart name: the class with its extension
+   * and the statics bound beside it, nothing for a declaration that writes none.
+   */
+  declarations: DeclaredNames;
   reExports: ReExport[];
+  /** What the module's own export lists re-export by name (I-17). */
+  explicit: ExplicitReExport[];
   /** Lines after the `export` directives (`export * as ns` pointers, HD-19). */
   comments: string[];
   /** States public names, which depend on other files: never served from the cache. */
   volatile: boolean;
   /** What the route plan said about this library when it was rendered. */
   routeKey: string;
+}
+
+export interface DeclaredNames {
+  /** By the Dart name of one declaration (one overload, or the type beside a value). */
+  byName: Map<string, Set<string>>;
+  /** By FQN: everything written for one TypeScript name, all overloads and both halves of a pair. */
+  bySymbol: Map<string, Set<string>>;
+}
+
+export function noDeclarations(): DeclaredNames {
+  return { byName: new Map(), bySymbol: new Map() };
+}
+
+/** Emits one declaration and records the names its lines write (`LibraryDraft.declarations`). */
+export function recordDeclaration(
+  declarations: DeclaredNames,
+  plan: LibraryPlan,
+  fqn: string,
+  name: string,
+  emit: () => EmittedDeclaration,
+): EmittedDeclaration {
+  // A declaration with a body is announced by the emitter, not read off its lines (`declarePublic`).
+  const announced = new Set(plan.publicDeclarations());
+  const emitted = emit();
+  if (emitted.lines.length === 0) return emitted;
+  const names = declarations.byName.get(name) ?? new Set<string>();
+  declarations.byName.set(name, names);
+  const all = declarations.bySymbol.get(fqn) ?? new Set<string>();
+  declarations.bySymbol.set(fqn, all);
+  const add = (each: string) => {
+    if (each.startsWith("_")) return;
+    names.add(each);
+    all.add(each);
+  };
+  for (const line of emitted.lines) declareTopLevel({ declare: add }, line);
+  for (const each of plan.publicDeclarations()) if (!announced.has(each)) add(each);
+  return emitted;
+}
+
+/**
+ * Spells every re-export with the names the declaring libraries write, now
+ * that all of them are rendered. The drafts may be a watch session's cached
+ * ones, so they are copied, not changed.
+ */
+export function settleReExports(drafts: ReadonlyMap<string, LibraryDraft>): {
+  drafts: Map<string, LibraryDraft>;
+  explicit: Map<string, Map<string, string>>;
+} {
+  const namesOf = (file: string, name: string) => [...(drafts.get(file)?.declarations.byName.get(name) ?? [])];
+  const settled = new Map<string, LibraryDraft>();
+  const explicit = new Map<string, Map<string, string>>();
+  for (const [file, draft] of drafts) {
+    settled.set(file, {
+      ...draft,
+      reExports: draft.reExports.flatMap(({ declarations, companions, ...directive }) => {
+        if (!declarations) return [directive];
+        const show = new Set(declarations.flatMap((name) => namesOf(directive.targetFile, name)));
+        for (const name of companions ?? []) {
+          for (const each of namesOf(directive.targetFile, name)) if (each !== name) show.add(each);
+        }
+        return show.size > 0 ? [{ ...directive, show: [...show].sort() }] : [];
+      }),
+    });
+    const origins = new Map<string, string>();
+    const contested = new Set<string>();
+    for (const entry of draft.explicit) {
+      for (const name of namesOf(entry.file, entry.name)) {
+        // One Dart name for two declarations (TypeScript's type of one file and value of another) keeps the star rules.
+        if ((origins.get(name) ?? entry.file) !== entry.file) contested.add(name);
+        origins.set(name, entry.file);
+      }
+    }
+    for (const name of contested) origins.delete(name);
+    if (origins.size > 0) explicit.set(file, origins);
+  }
+  return { drafts: settled, explicit };
 }
 
 export function formatExport(directive: ReExport, hide: readonly string[]): string | undefined {
@@ -156,39 +247,12 @@ export function formatExport(directive: ReExport, hide: readonly string[]): stri
 }
 
 /**
- * What each file's own export lists explicitly re-export, and the file each
- * name denotes (I-17): TypeScript exports a name an explicit `export { … }`
- * list carries from that declaration, over what an `export *` would supply,
- * and the export graph resolves it that way (a module's own entries win over
- * its stars). The Dart hide lists must resolve the same way, or an entry
- * library hides the very names its typings re-export explicitly (chart.js's
- * `Chart`). A name whose declarations span files, or that the file declares
- * itself, keeps the star rules below.
- */
-export function explicitExportOrigins(program: LinkedProgram): Map<string, Map<string, string>> {
-  const result = new Map<string, Map<string, string>>();
-  for (const [file, records] of program.moduleExports.byFile) {
-    let names: Map<string, string> | undefined;
-    for (const record of records) {
-      if (record.kind !== "named") continue;
-      for (const element of record.resolvedElements ?? []) {
-        if (element.fqns.length === 0 || element.namespaceFile) continue;
-        const origins = new Set(element.fqns.map(sourceFileOfFQN));
-        if (origins.size !== 1) continue;
-        if (!names) result.set(file, (names = new Map()));
-        names.set(element.name, [...origins][0]);
-      }
-    }
-  }
-  return result;
-}
-
-/**
  * Computes `hide` lists so no library exports one name from two different
  * declarations — a Dart error (`AMBIGUOUS_EXPORT`). This matches TypeScript,
  * where a name supplied by two `export *` sources is simply not exported —
  * and a name the library's own export list re-exports explicitly is exported
- * from the declaration that list names, over any star (I-17).
+ * from the declaration that list names, over any star (I-17): `explicit` holds,
+ * per library, each such Dart name and the file that declares it.
  */
 export function resolveExports(
   drafts: ReadonlyMap<string, LibraryDraft>,
@@ -207,7 +271,7 @@ export function resolveExports(
     if (!draft || active.has(file)) return own;
     active.add(file);
 
-    const declared = explicit.get(file) ?? new Map<string, string>();
+    const declared = new Map(explicit.get(file) ?? []);
     // The file a name's explicit re-export denotes, when the library does not
     // declare the name itself (a declaration of its own keeps the rules below).
     const explicitOrigin = (name: string): string | undefined =>
@@ -221,6 +285,18 @@ export function resolveExports(
       }
       return names;
     });
+    // The name is TypeScript's, and one of its Dart names stands for all: where
+    // the list's declaration displaces a star's, the names only the star's has
+    // (a third overload) go with it.
+    for (const names of provided) {
+      for (const [name, from] of [...names]) {
+        const origin = explicitOrigin(name);
+        if (origin === undefined || from.size !== 1 || from.has(origin)) continue;
+        for (const written of drafts.get([...from][0])?.declarations.bySymbol.values() ?? []) {
+          if (written.has(name)) for (const each of written) if (!declared.has(each)) declared.set(each, origin);
+        }
+      }
+    }
     const origins = new Map<string, Set<string>>();
     const sources = new Map<string, number>();
     for (const [name, from] of own) origins.set(name, new Set(from));
@@ -316,6 +392,7 @@ function renderLibrary(
   );
 
   const body: string[] = [];
+  const declarations = noDeclarations();
   // Declarations no input exports, named in one diagnostic per library (HD-21):
   // a library such as three's `nodes/` can leave hundreds, and one line each
   // tells the user nothing the list does not.
@@ -328,7 +405,8 @@ function renderLibrary(
     }
     context.notes!.length = 0;
     try {
-      emitted = emitFacet(facet, context, symbol.fqn);
+      const own = index.dartNameOf(index.aliasOwnerOf(symbol.fqn) ?? facet);
+      emitted = recordDeclaration(declarations, plan, symbol.fqn, own, () => emitFacet(facet, context, symbol.fqn));
       // What lowering a type found, and no line of the declaration says (D-09): once each.
       for (const message of new Set(context.notes!.map((note) => `${note.code}\u0000${note.message}`))) {
         const [code, text] = message.split("\u0000");
@@ -441,7 +519,9 @@ function renderLibrary(
     content,
     diagnostics,
     publicNames,
+    declarations,
     reExports: directives,
+    explicit: names.explicit,
     comments: names.comments,
     // An additional public name copies a signature from the declaration's own
     // file, so such a library is never served from the cache.
@@ -461,16 +541,17 @@ function exportKeyOf(input: LibraryInput, index: ProgramIndex, routes: RoutePlan
   // the other placement is never reused (DAR-017).
   const key = JSON.stringify([routes.keyOf(input.sourceFile), input.supportPath ?? null]);
   if (input.moduleExports.length === 0) return key;
-  const dartNames = input.moduleExports.flatMap((record) =>
+  const targets = input.moduleExports.flatMap((record) =>
     record.kind === "named"
-      ? (record.resolvedElements ?? []).flatMap((element) =>
-          element.fqns.map((fqn) =>
-            (index.symbols.get(fqn) ?? []).flatMap((symbol) =>
-              symbol.facets.filter((facet) => facet.emit).map((facet) => facet.ir.dartName ?? facet.ir.name),
-            ),
-          ),
-        )
-      : [],
+      ? (record.resolvedElements ?? []).flatMap((element) => element.fqns)
+      : record.kind === "assignment"
+        ? record.targets
+        : [],
+  );
+  const dartNames = targets.map((fqn) =>
+    (index.symbols.get(fqn) ?? []).flatMap((symbol) =>
+      symbol.facets.filter((facet) => facet.emit).map((facet) => index.dartNameOf(facet)),
+    ),
   );
   return JSON.stringify([key, input.moduleExports, dartNames]);
 }
@@ -484,13 +565,14 @@ function emitFacet(
   // §5.11: an alias that solely owns an object literal is emitted as the class.
   if (context.index.isOwningAlias(facet)) return { lines: [], diagnostics: [] };
   const owner = context.index.aliasOwnerOf(fqn);
-  if (owner) {
+  const resolvedName = context.index.dartNameOf(owner ?? facet);
+  if (owner || resolvedName !== (facet.ir.dartName ?? facet.ir.name)) {
     facet = {
       ...facet,
       ir: {
         ...facet.ir,
-        dartName: owner.ir.dartName ?? owner.ir.name,
-        ...(owner.ir.jsDoc ? { jsDoc: owner.ir.jsDoc } : {}),
+        dartName: resolvedName,
+        ...(owner?.ir.jsDoc ? { jsDoc: owner.ir.jsDoc } : {}),
       },
     };
   }
@@ -558,7 +640,13 @@ export function declareTopLevel(plan: Pick<LibraryPlan, "declare">, emitted: str
       else if (char === "(" && depth === 0) {
         const head = line.slice(0, i).replace(/<[^<>]*(?:<[^<>]*>[^<>]*)*>$/, "");
         const match = head.match(/([A-Za-z_$][\w$]*)$/);
-        if (match && !/Function$/.test(head)) plan.declare(match[1]);
+        if (match?.[1] === "Function") {
+          // The parameters of a function type the declaration returns: its name comes after them.
+          let open = 1;
+          while (open > 0 && ++i < line.length) open += line[i] === "(" ? 1 : line[i] === ")" ? -1 : 0;
+          continue;
+        }
+        if (match) plan.declare(match[1]);
         return;
       }
     }

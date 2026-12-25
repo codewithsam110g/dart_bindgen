@@ -16,11 +16,32 @@ export interface ReExport {
   uri: string;
   targetFile: string;
   show?: string[];
+  /**
+   * The Dart names of the declarations to show, in place of `show` until every
+   * library is rendered: only the declaring library knows every name it writes
+   * for a declaration (`settleReExports`).
+   */
+  declarations?: string[];
+  /**
+   * Declarations renamed here: the library declares the public name itself
+   * and shows only what the declaring library writes beside the type, the
+   * extension and statics no `typedef` carries.
+   */
+  companions?: string[];
+}
+
+/** A declaration this library's export list re-exports by name (I-17). */
+export interface ExplicitReExport {
+  file: string;
+  /** Its Dart name in the declaring library. */
+  name: string;
 }
 
 export interface PublicNamePlan {
   /** `export '<library>' [show …]` directives for names and files re-exported. */
   directives: ReExport[];
+  /** What the module's own export lists re-export under its own name, over any `export *`. */
+  explicit: ExplicitReExport[];
   /** Typedefs and second bindings that give a declaration an additional public name. */
   aliasLines: string[];
   /** `export * as ns` pointers: Dart has no namespace re-export (HD-19). */
@@ -53,8 +74,6 @@ export interface PublicNameEmitters {
   emitFunction: typeof emitFunction;
   emitVariable: typeof emitVariable;
   emitTypeParams: typeof emitTypeParams;
-  /** Optional rewrite of a top-level public Dart name (e.g. leading `_` in `js_interop`). */
-  publicName?: (dartName: string) => string;
 }
 
 const PACKAGE_JS_EMITTERS: PublicNameEmitters = { emitFunction, emitVariable, emitTypeParams };
@@ -66,6 +85,7 @@ export function planPublicNames(
   emitters: PublicNameEmitters = PACKAGE_JS_EMITTERS,
 ): PublicNamePlan {
   const directives = new Map<string, ReExport>();
+  const explicit: ExplicitReExport[] = [];
   const aliasLines: string[] = [];
   const comments: string[] = [];
   const diagnostics: BackendDiagnostic[] = [];
@@ -74,7 +94,7 @@ export function planPublicNames(
   const diagnose = (code: string, name: string, message: string) =>
     diagnostics.push({ code, file: input.sourceFile, name, message });
 
-  const exportFrom = (targetFile: string, names: readonly string[] | undefined) => {
+  const exportFrom = (targetFile: string, names: readonly string[] | undefined, kind: "declarations" | "companions" = "declarations") => {
     if (targetFile === input.sourceFile) return;
     const target = input.outputPathOfFile.get(targetFile);
     if (!target) return;
@@ -85,9 +105,10 @@ export function planPublicNames(
       return;
     }
     // An unfiltered `export *` of the same library already covers the names.
-    if (existing && !existing.show) return;
-    const show = new Set([...(existing?.show ?? []), ...names]);
-    if (show.size > 0) directives.set(uri, { uri, targetFile, show: [...show].sort() });
+    if (existing && !existing.declarations) return;
+    const merged = { declarations: existing?.declarations ?? [], companions: existing?.companions ?? [] };
+    merged[kind] = [...new Set([...merged[kind], ...names])];
+    if (names.length > 0) directives.set(uri, { uri, targetFile, ...merged });
   };
 
   const namespaceComment = (written: string, alias: string, targetFile: string) => {
@@ -100,6 +121,27 @@ export function planPublicNames(
       alias,
       `${written} cannot be re-exported by Dart; consumers write import '${uri}' as ${alias}; for the same names`,
     );
+  };
+
+  // Every name this module's export lists give without a literal key: a keyed
+  // alias equal to one of them falls back to its number (D-57).
+  let plain: Set<string> | undefined;
+  const plainNames = (): ReadonlySet<string> => {
+    if (plain) return plain;
+    plain = new Set();
+    for (const record of input.moduleExports) {
+      if (record.kind !== "named") continue;
+      for (const element of record.resolvedElements ?? []) {
+        for (const fqn of element.fqns) {
+          const symbol = index.symbols.get(fqn)?.[0];
+          for (const facet of symbol?.facets ?? []) {
+            if (!facet.emit) continue;
+            plain.add(element.name === "default" ? index.dartNameOf(facet) : publicNamesOf(index, symbol!, facet, element.name).numbered);
+          }
+        }
+      }
+    }
+    return plain;
   };
 
   for (const record of input.moduleExports) {
@@ -128,12 +170,13 @@ export function planPublicNames(
       for (const fqn of record.targets) {
         const symbol = index.symbols.get(fqn)?.[0];
         if (!symbol) continue;
-        const facet = symbol.facets.find((each) => each.emit);
-        if (!facet) continue;
-        const path = localPathOf(facet);
+        // Every facet of it: each overload, and the type beside a value of the name.
+        const facets = symbol.facets.filter((each) => each.emit);
+        if (facets.length === 0) continue;
+        const path = localPathOf(facets[0]);
         const isHead = path ? path.length === 1 : !fqn.slice(fqn.indexOf("::") + 2).includes("|");
         if (!isHead) continue;
-        exportFrom(sourceFileOfFQN(fqn), [index.dartNameOf(facet)]);
+        exportFrom(sourceFileOfFQN(fqn), facets.map((each) => index.dartNameOf(each)));
       }
       continue;
     }
@@ -164,24 +207,22 @@ export function planPublicNames(
           continue;
         }
 
-        const dual =
-          symbol.facets.some((facet) => facet.namespace === "type") &&
-          symbol.facets.some((facet) => facet.namespace === "value");
-        const overloaded = facets.filter((facet) => facet.ir.kind === IRDeclKind.Function).length > 1;
         for (const facet of facets) {
           const own = index.dartNameOf(facet);
-          // The same spelling the semantic pass gives a declaration of that name.
-          const legal = legalDartName(element.name, facet.namespace === "value" ? "value" : "type");
-          const base = emitters.publicName ? emitters.publicName(legal) : legal;
-          let expected = dual && facet.namespace === "value" ? valuePrefix(base) : base;
-          if (overloaded && facet.ir.kind === IRDeclKind.Function) {
-            expected += own.match(/_\d+$/)?.[0] ?? "";
-          }
+          const { numbered, keyed } = publicNamesOf(index, symbol, facet, element.name);
           // A bare `default` keeps the declaration's own name.
-          if (element.name === "default" || own === expected) {
+          if (element.name === "default") {
             exportFrom(declaredIn, [own]);
             continue;
           }
+          if (own === numbered || own === keyed || (index.isUnhidden(facet) && element.name === facet.ir.name)) {
+            exportFrom(declaredIn, [own]);
+            explicit.push({ file: declaredIn, name: own });
+            continue;
+          }
+          const unavailable = (name: string) => declaredAliases.has(name) || context.plan.isDeclared(name);
+          const expected =
+            keyed !== undefined && !plainNames().has(keyed) && !unavailable(keyed) ? keyed : numbered;
           const lines = aliasFor(input, index, context, emitters, {
             fqn,
             symbol,
@@ -194,7 +235,7 @@ export function planPublicNames(
             aliasName: expected,
           });
           if (!lines) continue;
-          if (declaredAliases.has(expected) || context.plan.isDeclared(expected)) {
+          if (unavailable(expected)) {
             diagnose(
               "PUBLIC_NAME_UNAVAILABLE",
               element.name,
@@ -204,6 +245,9 @@ export function planPublicNames(
           }
           declaredAliases.add(expected);
           aliasLines.push(...lines, "");
+          if (facet.ir.kind === IRDeclKind.Class || facet.ir.kind === IRDeclKind.Interface || facet.ir.kind === IRDeclKind.Enum) {
+            exportFrom(declaredIn, [own], "companions");
+          }
         }
       }
       if (namespaceRename) {
@@ -218,9 +262,38 @@ export function planPublicNames(
 
   return {
     directives: [...directives.values()].sort((a, b) => a.uri.localeCompare(b.uri)),
+    explicit,
     aliasLines,
     comments,
     diagnostics,
+  };
+}
+
+/**
+ * The Dart names a declaration facet has under a TypeScript public name: the
+ * spelling the semantic pass gives a declaration of that name, numbered when it
+ * is one of several overloads, and `keyed` when a literal names the overload
+ * in this output (D-57).
+ */
+function publicNamesOf(
+  index: ProgramIndex,
+  symbol: Symbol,
+  facet: SymbolFacet,
+  publicName: string,
+): { numbered: string; keyed?: string } {
+  const legal = legalDartName(publicName, facet.namespace === "value" ? "value" : "type");
+  const dual =
+    symbol.facets.some((each) => each.namespace === "type") && symbol.facets.some((each) => each.namespace === "value");
+  const base = dual && facet.namespace === "value" ? valuePrefix(legal) : legal;
+  if (facet.ir.kind !== IRDeclKind.Function) return { numbered: base };
+  const overloads = symbol.facets
+    .filter((each) => each.ir.kind === IRDeclKind.Function)
+    .sort((a, b) => a.origin.sourceOrder - b.origin.sourceOrder);
+  if (overloads.length < 2) return { numbered: base };
+  const key = index.overloadKeyOf(facet);
+  return {
+    numbered: `${base}_${overloads.indexOf(facet) + 1}`,
+    ...(key === undefined ? {} : { keyed: `${base}_${key}` }),
   };
 }
 

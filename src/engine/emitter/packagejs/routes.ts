@@ -96,19 +96,25 @@ export function planRoutes(program: LinkedProgram, jsRoot: string | undefined, r
     const symbol = group[0];
     if (!symbol || !needsRuntimePath(symbol)) continue;
     const exportedAt = (program.moduleExports.routes.get(fqn) ?? []).filter((route) => !route.typeOnly);
+    // The option says the root's value is the default export itself (I-16:
+    // hls.js's `window.Hls` is the class, not an object with a `.default`),
+    // so a module's own default export binds the root, not `<root>.default`
+    // — and whatever sits under that default (a namespace's members) sits
+    // directly on the root. That shortens the route, so the shortest-first
+    // order the export graph gave has to be taken again (RC2-001): a class
+    // exported both by name and as default is the root. Between equally short
+    // routes the default's wins, the one the option vouches for.
+    const reachable = exportedAt.map((route) => {
+      const throughDefault = rootIsDefault && route.path[0] === "default";
+      return { entry: route.entry, path: throughDefault ? route.path.slice(1) : route.path, throughDefault };
+    });
+    if (rootIsDefault) {
+      reachable.sort((a, b) => a.path.length - b.path.length || Number(b.throughDefault) - Number(a.throughDefault));
+    }
     // A root is a dotted path (`--js-root a.b`); an export name is one key.
-    const candidates = exportedAt.flatMap((route) => {
-      const root = rootOf(route.entry);
-      if (!root) return [];
-      // The option says the root's value is the default export itself (I-16:
-      // hls.js's `window.Hls` is the class, not an object with a `.default`),
-      // so a module's own default export binds the root, not `<root>.default`
-      // — and whatever sits under that default (a namespace's members) sits
-      // directly on the root.
-      if (rootIsDefault && route.path[0] === "default") {
-        return [[...root.split("."), ...route.path.slice(1)]];
-      }
-      return [[...root.split("."), ...route.path]];
+    const candidates = reachable.flatMap(({ entry, path }) => {
+      const root = rootOf(entry);
+      return root ? [[...root.split("."), ...path]] : [];
     });
     const file = sourceFileOfFQN(fqn);
     if (candidates.length > 0) {

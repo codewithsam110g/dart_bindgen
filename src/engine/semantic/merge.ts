@@ -7,6 +7,7 @@ import {
   IRProperties,
   IRSetAccessor,
 } from "@ir/interface";
+import { IRVisibility } from "@ir/node";
 import { IRConstructSignature, IRTypeParam } from "@ir/signature";
 import { IRType, TypeKind } from "@ir/type";
 import { IRVariable } from "@ir/variable";
@@ -16,6 +17,7 @@ import {
   SymbolFacet,
   SymbolType,
 } from "@/symbol";
+import { typeIdentity, TypeIdentity } from "./identity";
 import { semanticKey } from "./shape";
 import { followRedirects, SemanticReport } from "./types";
 
@@ -24,7 +26,7 @@ export function mergeDeclarationGroups(
   report: SemanticReport,
   redirects: Map<string, string>,
 ): void {
-  mergeSameFQNTypeDeclarations(draft, report);
+  mergeSameFQNTypeDeclarations(draft, report, redirects);
   mergeConstructorCompanions(draft, report, redirects);
   mergeDefaultInterfaceValues(draft, report, redirects);
   diagnoseUnsupportedGroups(draft, report);
@@ -33,9 +35,11 @@ export function mergeDeclarationGroups(
 function mergeSameFQNTypeDeclarations(
   draft: Map<string, Symbol[]>,
   report: SemanticReport,
+  redirects: ReadonlyMap<string, string>,
 ): void {
   for (const [fqn, group] of draft) {
     const symbol = group[0];
+    const identity = typeIdentity(draft, redirects, new Set(symbol.facets.map((facet) => facet.origin.filePath)));
     const interfaces = symbol.facets.filter(
       (facet) => facet.ir.kind === IRDeclKind.Interface,
     );
@@ -44,7 +48,7 @@ function mergeSameFQNTypeDeclarations(
     );
 
     if (interfaces.length > 1) {
-      const merged = mergeInterfaces(fqn, interfaces, report);
+      const merged = mergeInterfaces(fqn, interfaces, report, identity);
       if (merged) {
         symbol.facets = [
           ...symbol.facets.filter(
@@ -68,6 +72,7 @@ function mergeSameFQNTypeDeclarations(
         currentClasses[0],
         currentInterfaces[0],
         report,
+        identity,
       );
       if (merged) {
         symbol.facets = [
@@ -94,12 +99,14 @@ function mergeInterfaces(
   fqn: string,
   facets: readonly SymbolFacet[],
   report: SemanticReport,
+  identity: TypeIdentity,
 ): SymbolFacet | undefined {
   const declarations = facets.map(
     (facet) => facet.ir as IRInterface,
   );
   const typeParams = mergedTypeParameters(
     declarations.map((value) => value.typeParams),
+    identity,
   );
   if (!typeParams) {
     diagnoseConflict(report, fqn, "Interface type parameters are incompatible");
@@ -108,12 +115,18 @@ function mergeInterfaces(
 
   const properties = mergeNamedMembers(
     declarations.flatMap((value) => value.properties),
+    (value) => value.type,
+    identity,
   );
   const getters = mergeNamedMembers(
     declarations.flatMap((value) => value.getAccessors),
+    (value) => value.type,
+    identity,
   );
   const setters = mergeNamedMembers(
     declarations.flatMap((value) => value.setAccessors),
+    (value) => value.parameter.type,
+    identity,
   );
   if (!properties || !getters || !setters) {
     diagnoseConflict(
@@ -132,9 +145,10 @@ function mergeInterfaces(
   canonical.extends = uniqueSemantic(
     declarations.flatMap((value) => value.extends),
   );
-  canonical.properties = properties as IRProperties[];
+  canonical.properties = foldAccessorProperties(properties, getters, setters, identity);
   canonical.methods = uniqueSemantic(
     declarations.flatMap((value) => value.methods),
+    methodKey,
   );
   canonical.callSignatures = uniqueSemantic(
     declarations.flatMap((value) => value.callSignatures),
@@ -142,8 +156,8 @@ function mergeInterfaces(
   canonical.constructSignatures = uniqueSemantic(
     declarations.flatMap((value) => value.constructSignatures),
   );
-  canonical.getAccessors = getters as IRGetAccessor[];
-  canonical.setAccessors = setters as IRSetAccessor[];
+  canonical.getAccessors = getters;
+  canonical.setAccessors = setters;
   canonical.indexSignatures = uniqueSemantic(
     declarations.flatMap((value) => value.indexSignatures),
   );
@@ -156,13 +170,14 @@ function mergeClassInterface(
   classFacet: SymbolFacet,
   interfaceFacet: SymbolFacet,
   report: SemanticReport,
+  identity: TypeIdentity,
 ): SymbolFacet | undefined {
   const classDeclaration = classFacet.ir as IRClass;
   const interfaceDeclaration = interfaceFacet.ir as IRInterface;
-  const typeParams = mergedTypeParameters([
-    classDeclaration.typeParams,
-    interfaceDeclaration.typeParams,
-  ]);
+  const typeParams = mergedTypeParameters(
+    [classDeclaration.typeParams, interfaceDeclaration.typeParams],
+    identity,
+  );
   if (!typeParams) {
     diagnoseConflict(report, fqn, "Class/interface type parameters are incompatible");
     return undefined;
@@ -179,18 +194,21 @@ function mergeClassInterface(
     return undefined;
   }
 
-  const properties = mergeNamedMembers([
-    ...classDeclaration.properties,
-    ...interfaceDeclaration.properties,
-  ]);
-  const getters = mergeNamedMembers([
-    ...classDeclaration.getAccessors,
-    ...interfaceDeclaration.getAccessors,
-  ]);
-  const setters = mergeNamedMembers([
-    ...classDeclaration.setAccessors,
-    ...interfaceDeclaration.setAccessors,
-  ]);
+  const properties = mergeNamedMembers(
+    [...classDeclaration.properties, ...interfaceDeclaration.properties],
+    (value) => value.type,
+    identity,
+  );
+  const getters = mergeNamedMembers(
+    [...classDeclaration.getAccessors, ...interfaceDeclaration.getAccessors],
+    (value) => value.type,
+    identity,
+  );
+  const setters = mergeNamedMembers(
+    [...classDeclaration.setAccessors, ...interfaceDeclaration.setAccessors],
+    (value) => value.parameter.type,
+    identity,
+  );
   if (!properties || !getters || !setters) {
     diagnoseConflict(
       report,
@@ -209,13 +227,13 @@ function mergeClassInterface(
     ...merged.implements,
     ...interfaceDeclaration.extends,
   ]);
-  merged.properties = properties as IRProperties[];
-  merged.methods = uniqueSemantic([
-    ...merged.methods,
-    ...interfaceDeclaration.methods,
-  ]);
-  merged.getAccessors = getters as IRGetAccessor[];
-  merged.setAccessors = setters as IRSetAccessor[];
+  merged.properties = foldAccessorProperties(properties, getters, setters, identity);
+  merged.methods = uniqueSemantic(
+    [...merged.methods, ...interfaceDeclaration.methods],
+    methodKey,
+  );
+  merged.getAccessors = getters;
+  merged.setAccessors = setters;
   merged.indexSignatures = uniqueSemantic([
     ...merged.indexSignatures,
     ...interfaceDeclaration.indexSignatures,
@@ -579,6 +597,7 @@ function combinedFacet(
  */
 function mergedTypeParameters(
   lists: readonly IRTypeParam[][],
+  identity: TypeIdentity,
 ): IRTypeParam[] | undefined {
   const union: IRTypeParam[] = [];
   for (const list of lists) {
@@ -591,7 +610,7 @@ function mergedTypeParameters(
       if (existing.name !== parameter.name) return undefined;
       if (existing.constraint && parameter.constraint) {
         if (
-          semanticKey(existing.constraint) !== semanticKey(parameter.constraint)
+          identity(existing.constraint) !== identity(parameter.constraint)
         ) {
           return undefined;
         }
@@ -600,7 +619,7 @@ function mergedTypeParameters(
       }
       if (existing.default && parameter.default) {
         if (
-          semanticKey(existing.default) !== semanticKey(parameter.default)
+          identity(existing.default) !== identity(parameter.default)
         ) {
           return undefined;
         }
@@ -621,37 +640,88 @@ function mergedTypeParameters(
   return union;
 }
 
-function mergeNamedMembers<T extends { name: string; jsName?: string }>(
+type NamedMember = IRProperties | IRGetAccessor | IRSetAccessor;
+
+/**
+ * The key a member merges by: the JavaScript key it binds, not its spelling
+ * (PLN-008), and the object it is on. `static tag` and `tag` are two members.
+ */
+function memberIdentity(member: NamedMember): string {
+  return `${member.isStatic ? "static" : "instance"}\u0000${member.jsName ?? member.name}`;
+}
+
+/** Writing `public` says nothing: TypeScript compares a member without it as equal. */
+function comparedVisibility(visibility: IRVisibility | undefined): IRVisibility | undefined {
+  return visibility === "public" ? undefined : visibility;
+}
+
+/**
+ * Merges members of one kind, or returns undefined when TypeScript refuses
+ * the declarations: a member declared twice has identical modifiers (TS2687)
+ * and an identical type (TS2717). Nothing else the two halves write makes a
+ * difference: an explicit `public`, the spelling of the name or of the type,
+ * an `undefined` an optional property holds anyway.
+ */
+function mergeNamedMembers<T extends NamedMember>(
   members: readonly T[],
+  typeOf: (member: T) => IRType,
+  identity: TypeIdentity,
 ): T[] | undefined {
-  const result: T[] = [];
-  const byName = new Map<string, T>();
-  for (const member of members) {
-    // By the key bound, not the spelling (PLN-008).
-    const key = member.jsName ?? member.name;
-    const previous = byName.get(key);
-    if (!previous) {
-      const clone = structuredClone(member);
-      byName.set(key, clone);
-      result.push(clone);
-      continue;
+  const compared = (member: T): string => {
+    const { isOptional = false, isReadonly = false } = member as Partial<IRProperties>;
+    let type = typeOf(member);
+    if (isOptional && type.isNullable && !/\bnull\b/.test(type.originalText ?? "null")) {
+      type = { ...type, isNullable: false };
     }
-    // Two spellings of one key merge when nothing but the spelling differs.
-    if (semanticKey(unspelled(previous)) !== semanticKey(unspelled(member))) return undefined;
+    return JSON.stringify([
+      isOptional,
+      isReadonly,
+      member.isAbstract,
+      comparedVisibility(member.visibility) ?? null,
+      identity(type),
+    ]);
+  };
+  const byKey = new Map<string, T>();
+  for (const member of members) {
+    const key = memberIdentity(member);
+    const previous = byKey.get(key);
+    if (!previous) byKey.set(key, structuredClone(member));
+    else if (compared(previous) !== compared(member)) return undefined;
   }
-  return result;
+  return [...byKey.values()];
 }
 
-function unspelled<T extends { name: string; jsName?: string }>(member: T): T {
-  const { name: _name, jsName: _jsName, ...rest } = member;
-  return rest as T;
+/**
+ * One half may write an accessor where the other writes a property
+ * (`get x(): number` and `x: number`): TypeScript sees one member, and it is
+ * the accessor's, read-only when that has no setter. A setter alone adds
+ * nothing to a property. Different types stay two members, as written.
+ */
+function foldAccessorProperties(
+  properties: readonly IRProperties[],
+  getters: readonly IRGetAccessor[],
+  setters: IRSetAccessor[],
+  identity: TypeIdentity,
+): IRProperties[] {
+  return properties.filter((property) => {
+    const same = (member: NamedMember, type: IRType) =>
+      memberIdentity(member) === memberIdentity(property) && identity(type) === identity(property.type);
+    if (getters.some((getter) => same(getter, getter.type))) return false;
+    const setter = setters.findIndex((each) => same(each, each.parameter.type));
+    if (setter >= 0 && !property.isReadonly) setters.splice(setter, 1);
+    return true;
+  });
 }
 
-function uniqueSemantic<T>(values: readonly T[]): T[] {
+function methodKey(method: IRMethod): string {
+  return semanticKey({ ...method, visibility: comparedVisibility(method.visibility) });
+}
+
+function uniqueSemantic<T>(values: readonly T[], keyOf: (value: T) => string = semanticKey): T[] {
   const seen = new Set<string>();
   const result: T[] = [];
   for (const value of values) {
-    const key = semanticKey(value);
+    const key = keyOf(value);
     if (seen.has(key)) continue;
     seen.add(key);
     result.push(structuredClone(value));

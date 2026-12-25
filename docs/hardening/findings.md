@@ -107,13 +107,13 @@ each row.
 | `REL-013` | Overloaded leading-`_` barrel re-exports can drop overloads on collision | medium | Agree | M | D-34 | — | Deferred (revisit when a real package exports overloaded leading-`_` symbols colliding across a barrel; 0 occurrences across 26 real packages and 1,726-file stress corpus) |
 | `REL-014` | `WARNING UNUSED_IMPORT` on `interface JSObject` or `const enum` containing `".toJS"` in `js_interop` | low | Agree | R | D-34 | audit-03 fix round | Fixed (audit-03 fix round) |
 | `REL-015` | Stale `ROADMAP.md`, `docs/v2-real-packages.md`, `CHANGELOG.md:235`, `docs/architecture.md:112-115`, and `.github/workflows/ci.yml` missing `v2` | low | Agree | D | — | audit-03 fix round | Fixed (`c8562b7`, audit-03 fix round) |
-| `RC2-001` | --root-is-default silently binds <root>.<ClassName> instead of <root> on dual default+named exports | critical→high | Qualified | R | D-58 | HG-9 | Open |
-| `RC2-002` | Literal-keyed overloads (OVL) break barrel re-exports in dart:js_interop | high | Agree | R | D-57 | HG-9 | Open |
-| `RC2-003` | export default X / export = X barrels emit only the first facet, dropping overloads and dual-facet types (including in three) | high→medium | Qualified | R | D-59 | HG-9 | Open |
-| `RC2-004` | explicitExportOrigins (EXP-2a) keys by TS name instead of Dart names, dropping explicit re-exports of overloads, leading-_, and keywords | high→medium | Qualified | R | D-59 | HG-9 | Open |
-| `RC2-005` | js_interop literal-keyed overload naming can collide with the owner extension type's own name | high→low | Qualified | R | D-57 | HG-9 | Open |
-| `RC2-006` | js_interop inherited member conflict detection (D-50) still groups by JS key first, missing cross-key Dart name collisions | high→medium | Qualified | M | D-50 | HG-9 | Open |
-| `RC2-007` | mergeClassInterface (I-20) ignores isStatic and rejects public modifier, splitting valid TS merges into Box / Box_2 | high | Agree | R | D-60 | HG-9 | Open |
+| `RC2-001` | --root-is-default silently binds <root>.<ClassName> instead of <root> on dual default+named exports | critical→high | Qualified | R | D-58 | HG-9 | Fixed (HG-9) |
+| `RC2-002` | Literal-keyed overloads (OVL) break barrel re-exports in dart:js_interop | high | Agree | R | D-57 | HG-9 | Fixed (HG-9) |
+| `RC2-003` | export default X / export = X barrels emit only the first facet, dropping overloads and dual-facet types (including in three) | high→medium | Qualified | R | D-59 | HG-9 | Fixed (HG-9) |
+| `RC2-004` | explicitExportOrigins (EXP-2a) keys by TS name instead of Dart names, dropping explicit re-exports of overloads, leading-_, and keywords | high→medium | Qualified | R | D-59 | HG-9 | Fixed (HG-9) |
+| `RC2-005` | js_interop literal-keyed overload naming can collide with the owner extension type's own name | high→low | Qualified | R | D-57 | HG-9 | Fixed (HG-9) |
+| `RC2-006` | js_interop inherited member conflict detection (D-50) still groups by JS key first, missing cross-key Dart name collisions | high→medium | Qualified | M | D-50 | HG-9 | Fixed (HG-9) |
+| `RC2-007` | mergeClassInterface (I-20) ignores isStatic and rejects public modifier, splitting valid TS merges into Box / Box_2 | high | Agree | R | D-60 | HG-9 | Fixed (HG-9) |
 | `RC2-008` | Watch mode violates D-16 when a symlinked dependency directory (node_modules/pkg) is removed while its target remains | high→medium | Qualified | R | D-16, D-51 | HG-11 | Open |
 | `RC2-009` | Watch mode StatementCache replays stale I-04 inferred types when a sibling value in the same file changes | high | Agree | R | D-16, D-53 | HG-11 | Open |
 | `RC2-010` | package:js overrideBounds (D-61) fails dart analyze and dart2js on 3-level chains, differing bounds, and missing bounds | high→medium | Qualified | R | D-61 | HG-10 | Open |
@@ -124,13 +124,13 @@ each row.
 | `RC2-015` | Direct class extends cycle in package:js bypasses HERITAGE_CYCLE and fails Dart compilation | medium→low | Agree | M | D-48 | HG-10 | Open |
 | `RC2-016` | package:js planPublicNames silently drops BOUND_WIDENED diagnostics on renamed re-exports | medium→low | Agree | R | D-49 | HG-10 | Open |
 | `RC2-017` | I-04 (D-53) inferred-type lowering degrades bigint, null, undefined, and strict optional-property unions | medium | Agree | R | D-53 | HG-11 | Open |
-| `RC2-018` | OVL (D-57) keyLiterals fails to skip a parameter position with a single repeated literal | medium | Agree | R | D-57 | HG-9 | Open |
+| `RC2-018` | OVL (D-57) keyLiterals fails to skip a parameter position with a single repeated literal | medium | Agree | R | D-57 | HG-9 | Fixed (HG-9) |
 | `RC2-019` | Path, identity, empty MemoryFileSystem, and Windows CLI path-display defects | medium→low | Agree | M | D-51 | HG-11 | Open |
 | `RC2-020` | User-facing README.md has three direct factual contradictions of 2.0.0 behavior | medium | Agree | D | HD-30 | HG-11 | Open |
 | `RC2-021` | Production minimatch@10.2.6 carries two moderate advisories (patchable via @ts-morph/common@0.29.1); devDependencies carry 1 critical and 2 high advisories | medium→low | Agree | A | HD-12 | HG-11 | Open |
 | `RC2-022` | Browser-bundle guard test test/api/package.test.ts:75 ignores side-effect and dynamic imports | low | Agree | T | — | HG-11 | Open |
 | `RC2-023` | Stale project, release, and milestone documentation across 12+ files | low | Agree | D | — | HG-11 | Open |
 | `RC2-024` | Dead exported functions left behind in src/ (reportGenerationFailures, runSemanticPass) | low | Agree | T | — | HG-11 | Open |
-| `VFY-003` | `package:js` output names an exported overloaded `_fn` as `_fn_1`, which Dart makes library-private, so no program can call it (since `1.0.0`) | medium | Agree | M | HD-30 | HG-9 | Open |
+| `VFY-003` | `package:js` output names an exported overloaded `_fn` as `_fn_1`, which Dart makes library-private, so no program can call it (since `1.0.0`) | medium | Agree | M | HD-30 | HG-9 | Fixed (HG-9) |
 
 **Counts:** 113 rows: the 25 of audit 04 (`RC2-001`–`RC2-024`, `VFY-003`: 4 high, 13 medium, 8 low as verified; all in the `2.0.0` fix set and Open) and the 88 before it = 48 prior distinct defects (3 high, 26 medium, 19 low) + 8 duplicates + `T-11` + 2 VFY + 14 PLN + 15 audit-03 `REL-001`–`REL-015` (1 critical, 7 high, 5 medium, 2 low). Open before audit 04: 0 · Fixed: 77 (65 prior through `PLN-014`; audit-03 fix round: `REL-001`–`REL-009`, `REL-012`, `REL-014`, `REL-015`) · Deferred: 3 (`REL-010`, `REL-011`, `REL-013`) · Duplicate: 8 (`CA-10` and seven `DAR`); each duplicate closes with its twin. (Until HG-4 the prior count said 31 Open where 32 rows were Open; corrected 2026-11-23.)

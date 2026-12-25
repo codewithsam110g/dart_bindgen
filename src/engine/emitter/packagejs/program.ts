@@ -27,6 +27,69 @@ export type TypeTarget =
     };
 
 /**
+ * What a backend writes top-level declarations under, where that is not the
+ * name the semantic layer allocated.
+ */
+export interface TopLevelNaming {
+  /** The Dart name of a facet the backend renames. */
+  names: ReadonlyMap<SymbolFacet, string>;
+  /**
+   * The facets among `names` whose allocated name starts with `_`: Dart would
+   * make it private to its library (HD-30).
+   */
+  unhidden: ReadonlySet<SymbolFacet>;
+  /** The literal key of each overload that has one (D-57), for a second public name of it. */
+  overloadKeys?: ReadonlyMap<SymbolFacet, string>;
+}
+
+/**
+ * Public names for the declarations whose allocated name starts with `_`: the
+ * overloads of an exported `_fn` (`_fn_1`), which other Dart libraries could
+ * not call. `spell` gives the backend's spelling (HD-30); a collision takes a
+ * suffix.
+ */
+export function unhideTopLevelNames(
+  symbols: ReadonlyMap<string, readonly Symbol[]>,
+  spell: (hidden: string) => string,
+  reserved: ReadonlySet<string> = new Set(),
+): Map<SymbolFacet, string> {
+  const byFile = new Map<string, { fqn: string; facet: SymbolFacet; raw: string }[]>();
+  const takenByFile = new Map<string, Set<string>>();
+  for (const [fqn, group] of symbols) {
+    const file = sourceFileOfFQN(fqn);
+    let taken = takenByFile.get(file);
+    if (!taken) takenByFile.set(file, (taken = new Set(reserved)));
+    for (const symbol of group) {
+      for (const facet of symbol.facets) {
+        if (!facet.emit || facet.ir.modifiers.isAnonymousDefault) continue;
+        const raw = facet.ir.dartName ?? facet.ir.name;
+        if (!raw.startsWith("_")) {
+          taken.add(raw);
+          continue;
+        }
+        const list = byFile.get(file) ?? [];
+        list.push({ fqn, facet, raw });
+        byFile.set(file, list);
+      }
+    }
+  }
+  const renamed = new Map<SymbolFacet, string>();
+  for (const [file, entries] of byFile) {
+    const taken = takenByFile.get(file)!;
+    entries.sort((a, b) => a.facet.origin.sourceOrder - b.facet.origin.sourceOrder || a.fqn.localeCompare(b.fqn));
+    for (const { facet, raw } of entries) {
+      const stem = spell(raw);
+      let candidate = stem;
+      let suffix = 2;
+      while (taken.has(candidate)) candidate = `${stem}_${suffix++}`;
+      taken.add(candidate);
+      renamed.set(facet, candidate);
+    }
+  }
+  return renamed;
+}
+
+/**
  * Read-only lookups over the linked program shared by every library the
  * backend renders. Built once per render from the owned `LinkedProgram`.
  */
@@ -42,13 +105,27 @@ export class ProgramIndex {
   constructor(
     public readonly symbols: ReadonlyMap<string, readonly Symbol[]>,
     public readonly outputPathOfFile: ReadonlyMap<string, string>,
-    private readonly topLevelNames?: ReadonlyMap<SymbolFacet, string>,
+    private readonly naming?: TopLevelNaming,
     private readonly hasHostMapping: (identity: IRHostTypeIdentity) => boolean = defaultHostMapping,
   ) {}
 
-  /** The Dart name a top-level declaration facet is emitted under. */
+  /**
+   * The Dart name a top-level declaration facet is emitted under in this
+   * output: the one answer the declaring library, its importers and every
+   * barrel share.
+   */
   dartNameOf(facet: SymbolFacet): string {
-    return this.topLevelNames?.get(facet) ?? facet.ir.dartName ?? facet.ir.name;
+    return this.naming?.names.get(facet) ?? facet.ir.dartName ?? facet.ir.name;
+  }
+
+  /** Whether the declaration's allocated name was private to its library and the backend gave it a public one. */
+  isUnhidden(facet: SymbolFacet): boolean {
+    return this.naming?.unhidden.has(facet) ?? false;
+  }
+
+  /** The literal key a top-level overload is named after (D-57), before collisions with other names. */
+  overloadKeyOf(facet: SymbolFacet): string | undefined {
+    return this.naming?.overloadKeys?.get(facet);
   }
 
   /** The emitted Dart type a resolved FQN names, if it emits one. */

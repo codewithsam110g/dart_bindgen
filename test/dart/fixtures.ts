@@ -119,6 +119,13 @@ export const FIXTURE_SETS: Record<string, string[]> = {
   // I-20: an interface merged with a class is one Dart type; the shapes that were two
   // types before the fix, in a module and across two script files; see def_files/synthetic/i20/README.md.
   i20: ["merge", "globals_a", "globals_b"].map((name) => `def_files/synthetic/i20/${name}.d.ts`),
+  // HG-9: every way typings export a name, read through barrels; literal and inherited names; what TypeScript
+  // merges; and a class that is both a named and the default export of a rooted script build; see
+  // def_files/synthetic/hg9/README.md.
+  hg9: ["a", "b", "named", "renamed", "default-overloads", "default-dual", "explicit", "explicit-one-star", "types", "merge"].map(
+    (name) => `def_files/synthetic/hg9/${name}.d.ts`,
+  ),
+  hg9_root: ["def_files/synthetic/hg9/root/lib.d.ts"],
 };
 
 /**
@@ -128,7 +135,7 @@ export const FIXTURE_SETS: Record<string, string[]> = {
 export const PACKAGE_JS_ONLY: ReadonlySet<string> = new Set();
 
 /** `--js-root` per set: three's typings are ES modules; its browser global is THREE. */
-export const JS_ROOTS: Record<string, string> = { three: "THREE", exports: "Root", ambient_rooted: "PKG", exp_defaults: "Root", exp_alias: "Root" };
+export const JS_ROOTS: Record<string, string> = { three: "THREE", exports: "Root", ambient_rooted: "PKG", exp_defaults: "Root", exp_alias: "Root", hg9_root: "MyLib" };
 
 /** `--root-is-default` per set: the root's value is the default export itself (I-16). */
-export const ROOT_IS_DEFAULTS: Record<string, boolean> = { exp_defaults: true };
+export const ROOT_IS_DEFAULTS: Record<string, boolean> = { exp_defaults: true, hg9_root: true };
