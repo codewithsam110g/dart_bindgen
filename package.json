@@ -1,7 +1,7 @@
 {
   "name": "dart_bindgen",
-  "version": "2.0.0",
-  "description": "A modern, type-safe code generator to create Dart JS-interop bindings from TypeScript .d.ts files.",
+  "version": "2.0.1",
+  "description": "Dart Bindgen: a modern, type-safe code generator for Dart JS-interop bindings from TypeScript .d.ts (dts) declaration files.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -66,14 +66,17 @@
   "keywords": [
     "typescript",
     "dart",
+    "bindgen",
+    "dart-bindgen",
     "interop",
-    "codegen",
-    "flutter",
-    "bindings",
-    "js_facade_gen",
+    "js-interop",
     "js_interop",
+    "js_facade_gen",
+    "codegen",
+    "bindings",
+    "flutter",
     "dts",
-    "bindgen"
+    "d.ts"
   ],
   "author": "Samba Siva Rao Kovvuru <codewithsam110g>",
   "license": "Apache-2.0",

@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.0.1] — 2026-12-26
+
+### Changed
+
+- The npm description, keywords and the README's opening name the tool "Dart
+  Bindgen" and its input "dts", so that a search on npm finds it. The generator
+  and its output are the same as in `2.0.0`.
+
 ## [2.0.0] — 2026-12-25
 
 ### Breaking

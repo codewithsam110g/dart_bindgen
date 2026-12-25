@@ -1,6 +1,7 @@
 # Dart Bindgen
 
-A TypeScript declaration (`.d.ts`) to Dart JS-interop binding generator. It emits
+Dart Bindgen (`dart_bindgen` on npm) generates Dart JS-interop bindings from
+TypeScript declaration files (`.d.ts`, also called dts). It emits
 both `dart:js_interop` bindings (the default, with `package:web` and
 `dart2wasm` support) and `package:js` bindings (a drop-in
 replacement for the archived `js_facade_gen`), from the same TypeScript compiler
