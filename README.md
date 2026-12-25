@@ -87,7 +87,7 @@ Measured on Dart SDK 3.13 (`package:js` 0.6.7 and `package:web` 1.1.2):
 | h3 (`h3.d.ts`) | `dart analyze`: 0 errors, 0 warnings in both targets; reproduces all 63 declarations of the `js_facade_gen` output shipped in h3 |
 | Leaflet (`leaflet.d.ts` + `geojson.d.ts`) | 0 errors, 0 warnings in both targets (was 239 issues) |
 | three.js (`Three.Core.d.ts`, 420 libraries) | 0 errors, 0 warnings in both targets (was 8,342 errors) |
-| `js_facade_gen` reference cases (90) | 67 parity, 16 deliberately improved, 2 differ, 5 out of scope, all analyzer-clean |
+| `js_facade_gen` reference cases (90) | 64 parity, 19 deliberately improved, 2 differ, 5 out of scope, all analyzer-clean |
 | End-to-end runtime suite (`h3-js`, `three`, `leaflet`) | Generated Dart programs match the real JavaScript libraries at runtime in both targets |
 | 1,729-file stress corpus | No throws, no returned errors, no emission-error markers |
 
@@ -665,9 +665,6 @@ Implementation code is out of scope.
   (`on`, `addEventListener`, `removeEventListener`, `dispatchEvent`) are known
   to the rule that leaves out a supertype whose member is the other kind; a type
   that clashes with another `dart:html` class's members is not detected.
-- **Initialized members:** a member declared with an initializer
-  (`readonly label = "x";`) is typed `dynamic` (`I-04`); where a supertype
-  declares it, the class restates it with the supertype's type.
 
 ## Use as a library
 

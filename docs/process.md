@@ -183,7 +183,7 @@ the amount of code it writes.
   opt-in tiers run by their own commands: Dart gate 39 [package:js and js_interop incl. dart2wasm & Wasm runtime
   probe], e2e 6 [3 per target], S2 2, S3 2, stress 2, parity 97, browser 2 [the Chrome run, and the check that Chrome exists where CI asks for it], the three.js watch sequence 1; the unreadable-file test also skips
   when run as root); e2e 6/6; incremental 39/39; S2 2/2; S3 2/2; S4 62/62; S5 fixture 3/3; Dart gate 39/39; conformance
-  67/90 parity + 16 improved + 2 differ + 5 out of scope; h3 golden 63/63; stress
+  64/90 parity + 19 improved + 2 differ + 5 out of scope; h3 golden 63/63; stress
   1,773/1,773 files in each target (one run per file per target; 728 empty outputs per target, barrels and
   comment-only files; 0 `EMIT_ERROR` in either; backend notes, which `transpileFromString` returns in `errors` and the
   tier counts by code instead of failing on — `package:js` 2,275: `AUGMENTATION_MEMBER_UNSUPPORTED` 1,241,
