@@ -31,6 +31,8 @@ export type TypeTarget =
  * backend renders. Built once per render from the owned `LinkedProgram`.
  */
 export class ProgramIndex {
+  /** The FQN of the declaration each type parameter belongs to, for rules that depend on what a bound names. */
+  readonly paramOwners = new WeakMap<object, string>();
   private readonly targets = new Map<string, TypeTarget | null>();
   private readonly ownershipByFile = new Map<
     string,
@@ -187,7 +189,7 @@ export class ProgramIndex {
     if (!this.outputPathOfFile.has(file)) return undefined;
     const declaration = facet.ir as IRClass | IRInterface | IRTypeAlias;
     const owner = this.aliasOwnerOf(fqn);
-    for (const parameter of declaration.typeParams ?? []) PARAM_OWNERS.set(parameter, fqn);
+    for (const parameter of declaration.typeParams ?? []) this.paramOwners.set(parameter, fqn);
     return {
       kind: "type",
       fqn,
@@ -205,9 +207,6 @@ export class ProgramIndex {
  * that structurally provide them are emitted as implementing it (structural
  * conformance, `E-43`).
  */
-/** The FQN of the declaration each type parameter belongs to, for rules that depend on what a bound names. */
-export const PARAM_OWNERS = new WeakMap<object, string>();
-
 export function isShapeCandidate(
   facet: SymbolFacet,
   hasHostMapping: (identity: IRHostTypeIdentity) => boolean = defaultHostMapping,

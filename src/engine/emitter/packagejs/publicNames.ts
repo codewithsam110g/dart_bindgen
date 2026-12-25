@@ -182,6 +182,7 @@ export function planPublicNames(
             exportFrom(declaredIn, [own]);
             continue;
           }
+          if (context.notes) context.notes.length = 0;
           const lines = aliasFor(input, index, context, emitters, {
             fqn,
             symbol,
@@ -204,6 +205,10 @@ export function planPublicNames(
           }
           declaredAliases.add(expected);
           aliasLines.push(...lines, "");
+          // What lowering a type found, which no diagnostic of the declaring library says about this one (RC2-016).
+          for (const [message, code] of new Map((context.notes ?? []).map((note) => [note.message, note.code]))) {
+            diagnose(code, element.name, `${element.name}: ${message}`);
+          }
         }
       }
       if (namespaceRename) {

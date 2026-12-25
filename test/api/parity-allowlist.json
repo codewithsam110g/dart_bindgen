@@ -205,6 +205,36 @@
       "set": "i20",
       "path": "merge.dart",
       "cause": "I-20: an interface merged with a class of one name is one Dart type; 1.1.1 wrote the halves apart (Box, Box_2, and Crate without the class half's value)"
+    },
+    {
+      "set": "hg10",
+      "path": "overrides.dart",
+      "cause": "RC2-010 (HG-10): an override has the type parameters the overridden method has in the output, down the whole chain"
+    },
+    {
+      "set": "hg10",
+      "path": "arguments.dart",
+      "cause": "RC2-011 (HG-10): a nullable argument, a default and an argument's own arguments are checked against the bound"
+    },
+    {
+      "set": "hg10",
+      "path": "kinds.dart",
+      "cause": "RC2-012 (HG-10): a renamed member hides nothing from the classes below, and no rename lands on a name that exists"
+    },
+    {
+      "set": "hg10",
+      "path": "cycle.dart",
+      "cause": "RC2-015 (HG-10): the extends clauses of a class cycle are left out"
+    },
+    {
+      "set": "hg10_barrel",
+      "path": "a.dart",
+      "cause": "D-48 rule 6: a type argument widened to its bound (the fixture of RC2-016, whose diagnostics are not in the file)"
+    },
+    {
+      "set": "hg10_barrel",
+      "path": "index.dart",
+      "cause": "D-48 rule 6: a type argument widened to its bound (the fixture of RC2-016, whose diagnostics are not in the file)"
     }
   ],
   "js_interop": [

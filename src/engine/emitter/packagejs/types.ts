@@ -4,7 +4,7 @@ import { IRTypeAlias } from "@ir/typealias";
 import { BROWSER_TYPES } from "./browserTypes";
 import { LibraryPlan, isSupportToken, supportBase } from "./library";
 import { IMPORT_CLOSE, IMPORT_OPEN, IMPORT_SEP, SUPPORT_CLOSE, SUPPORT_OPEN } from "./markers";
-import { PARAM_OWNERS, ProgramIndex, TypeTarget } from "./program";
+import { ProgramIndex, TypeTarget } from "./program";
 import type { RoutePlan } from "./routes";
 import { jsDateExtensionName, renderJSDate } from "./support";
 import { typedefCycle } from "./typedefs";
@@ -35,6 +35,8 @@ export interface EmitContext {
   shared?: { path: string; used: Set<string> };
   /** The `export as namespace` global this library's module is reached through. */
   jsRoot?: string;
+  /** The arguments being checked against the bound of a type parameter, for bounds that lead back to it (`widenToBound`). */
+  proving?: readonly { parameter: IRTypeParam; text: string }[];
   /** FQN of the declaration being emitted. */
   currentFQN?: string;
   /** Where export routes put each declaration at runtime (HD-17). */
@@ -55,6 +57,21 @@ export interface NominalTypes {
   subtype(from: string, to: string, context: EmitContext): boolean;
   /** The project class or interface a type names, seen through aliases and `Partial`, `Required` and `Readonly`. */
   resolve(type: IRType, context: EmitContext): string | undefined;
+  /** Whether a type, whose class is or reaches the bound's, reaches it with type arguments within the bound's. */
+  argumentsWithin(type: IRType, context: EmitContext, bound: IRType, boundContext: EmitContext): boolean;
+}
+
+/**
+ * A type parameter of an override, with the bound the overridden method has in the output (D-61). Dart matches the
+ * two, so the bound is written in that method's environment and not decided again for the override, where the same
+ * TypeScript constraint can lower differently.
+ */
+export interface AdoptedTypeParam extends IRTypeParam {
+  adopted: { type: IRType; context: EmitContext };
+}
+
+function adoptedBound(parameter: IRTypeParam): AdoptedTypeParam["adopted"] | undefined {
+  return (parameter as Partial<AdoptedTypeParam>).adopted;
 }
 
 /** A diagnostic found while lowering a type, which has no declaration of its own to be returned by. */
@@ -77,39 +94,73 @@ function sharedName(context: EmitContext, name: string): string | undefined {
  * A written argument is emitted in the caller's context. A missing one takes the
  * parameter's default, and a default is written in the *declaration's*
  * environment: `U = T` in `Pair<T, U = T>` names the `T` of `Pair`, which by then
- * stands for the argument written for it. Emitting it in the caller's context
- * instead would read whatever `T` the caller happens to have, or none
- * (`Pair<string>` inside `f<T>` is `Pair<String, String>`, not `Pair<String, T>`).
- * The environment holds only the declaration's own earlier parameters: a default
- * can name nothing else that is lexical.
+ * stands for the argument given for it. A default can name nothing else that is
+ * lexical, so it is written with those arguments in place of the names, and is
+ * then an argument of the caller's like any other: `Pair<string>` inside `f<T>` is
+ * `Pair<String, String>`, not `Pair<String, T>`, and what a default gives is checked
+ * against the bound as a written argument is (RC2-011).
  */
 function instantiate(
   typeParams: readonly IRTypeParam[],
   args: readonly IRType[] | undefined,
   argContext: EmitContext,
-): { texts: string[]; scope: ReadonlyMap<string, string> } {
+): { texts: string[]; scope: ReadonlyMap<string, string>; given: ReadonlyMap<string, IRType> } {
   const scope = new Map<string, string>();
+  const given = new Map<string, IRType>();
   const texts = typeParams.map((parameter, index) => {
-    const arg = args?.[index];
-    let text: string;
-    let shown: string | undefined;
-    if (arg) {
-      const emitted = emit(arg, argContext);
-      text = emitted.text;
-      const widened = widenToBound(parameter, arg, emitted, argContext, scope);
-      if (widened) {
-        text = widened.text;
-        shown = widened.shown;
-      }
-    } else {
-      text = parameter.default
-        ? emit(parameter.default, { ...argContext, scope: new Map(scope) }).text
-        : "dynamic";
+    const arg = args?.[index] ?? (parameter.default ? substituteTypeParameters(parameter.default, given) : undefined);
+    if (!arg) {
+      scope.set(parameter.name, "dynamic");
+      given.set(parameter.name, ANY);
+      return "dynamic";
     }
-    scope.set(parameter.name, text);
-    return shown ?? text;
+    const notes: EmitNote[] = [];
+    const emitted = emit(arg, { ...argContext, notes });
+    const widened = widenToBound(parameter, arg, emitted, { ...argContext, notes }, scope, given);
+    argContext.notes?.push(...notes);
+    // A default nothing was widened in is written from the texts of the arguments, as it always was (D-48 rule 11): a
+    // `| null` in it stays a `?` where the argument is a typedef of `dynamic`.
+    const text =
+      args?.[index] || notes.length > 0
+        ? emitted.text
+        : emit(parameter.default!, { ...argContext, scope: new Map(scope) }).text;
+    scope.set(parameter.name, widened?.text ?? text);
+    given.set(parameter.name, widened?.type ?? arg);
+    return widened?.shown ?? text;
   });
-  return { texts, scope };
+  return { texts, scope, given };
+}
+
+/** The type arguments a reference has in the output: the ones written, the defaults filled in, and any of them widened to a bound. */
+export function emittedArguments(
+  typeParams: readonly IRTypeParam[],
+  args: readonly IRType[] | undefined,
+  context: EmitContext,
+): IRType[] {
+  return [...instantiate(typeParams, args, { ...context, notes: undefined }).given.values()];
+}
+
+/**
+ * A type with the type parameters of its declaration replaced by what `map` gives for them, in a function type's
+ * parameters too; a function type's own type parameter of the same name is another one.
+ */
+export function substituteTypeParameters(type: IRType, map: ReadonlyMap<string, IRType>): IRType {
+  if (map.size === 0) return type;
+  const visit = (value: unknown, names: ReadonlyMap<string, IRType>): unknown => {
+    if (Array.isArray(value)) return value.map((item) => visit(item, names));
+    if (!value || typeof value !== "object") return value;
+    const node = value as Partial<IRType>;
+    if (node.kind === TypeKind.TypeReference && !node.reference && !node.host && names.has(node.name!)) {
+      const given = structuredClone(names.get(node.name!)!);
+      return { ...given, isNullable: node.isNullable || given.isNullable };
+    }
+    const own = node.kind === TypeKind.Function ? (node.typeParams ?? []) : [];
+    const inner = own.some((parameter) => names.has(parameter.name))
+      ? new Map([...names].filter(([name]) => !own.some((parameter) => parameter.name === name)))
+      : names;
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, visit(item, inner)]));
+  };
+  return visit(type, map) as IRType;
 }
 
 /**
@@ -121,14 +172,20 @@ function widenToBound(
   parameter: IRTypeParam,
   arg: IRType,
   emitted: Emitted,
-  argContext: EmitContext,
+  context: EmitContext,
   scope: ReadonlyMap<string, string>,
-): { text: string; shown: string } | undefined {
-  const nominal = argContext.nominal;
+  given: ReadonlyMap<string, IRType>,
+): { text: string; shown: string; type: IRType } | undefined {
+  const { nominal, proving = [] } = context;
   if (!nominal || !parameter.constraint) return undefined;
+  // `T extends Node<T>`: whether an argument is within the bound asks the same of the arguments of the bound. The
+  // question met again while it is being answered holds, as TypeScript decides it; a chain that only grows is left to Dart.
+  if (proving.length > 8 || proving.some((each) => each.parameter === parameter && each.text === emitted.text)) return undefined;
+  const argContext: EmitContext = { ...context, proving: [...proving, { parameter, text: emitted.text }] };
   // A type parameter the scope has substituted (the members of a supertype seen through the type arguments the
-  // class gave it) stands for a type already written, and checked, where it was.
+  // class gave it) stands for a type already written, and checked, where it was. `T | null` is written here.
   if (
+    !arg.isNullable &&
     !arg.reference &&
     !arg.host &&
     argContext.scope.has(arg.name) &&
@@ -137,20 +194,32 @@ function widenToBound(
   ) {
     return undefined;
   }
-  const environment = { ...argContext, scope: new Map(scope) };
+  // A bound may name the parameter itself (`T extends Node<T>`), which has no argument yet: it is `dynamic` there, as
+  // where Dart instantiates to bounds. The caller's bounds are for the caller's names, not for the declaration's.
+  const bindings = new Map([[parameter.name, "dynamic"], ...scope]);
+  const environment = {
+    ...argContext,
+    scope: bindings,
+    bounds: new Map([...(argContext.bounds ?? [])].filter(([name]) => bindings.get(name) === name)),
+  };
   const bound = keptBound(parameter, environment);
   if (!bound) return undefined;
   if (emitted.text === bound.emitted.text) return undefined;
   // Only a bound that names a project class or interface can be proved or refuted by what the IR knows of
   // heritage; one that is an alias of a platform type is left to Dart, as it always was.
   if (!nominal.resolve(bound.type, environment)) return undefined;
-  if (provablyWithin(arg, argContext, bound.type, environment, nominal)) return undefined;
+  // A bound that is kept is not nullable, so an argument that admits null is never within it (RC2-011).
+  if (!emitted.admitsNull && provablyWithin(arg, argContext, bound.type, environment, nominal)) return undefined;
   const written = arg.originalText ?? arg.name;
   argContext.notes?.push({
     code: "BOUND_WIDENED",
     message: `type argument ${codeSpan(written)} is not provably a subtype of the bound ${codeSpan(parameter.constraint.originalText ?? bound.emitted.text)} of ${codeSpan(parameter.name)}; Dart checks bounds by name, so the bound stands in for it`,
   });
-  return { text: bound.emitted.text, shown: `${bound.emitted.text} ${blockComment(`TypeScript: ${written}`)}` };
+  return {
+    text: bound.emitted.text,
+    shown: `${bound.emitted.text} ${blockComment(`TypeScript: ${written}`)}`,
+    type: substituteTypeParameters(bound.type, new Map([[parameter.name, ANY], ...given])),
+  };
 }
 
 /** Whether a type argument is, by Dart's nominal rules, a subtype of the bound, as far as the IR shows. */
@@ -168,21 +237,25 @@ function provablyWithin(
   // A type parameter is within the bound when the bound Dart keeps for it is.
   while (!current.reference && !current.host && argContext.scope.has(current.name)) {
     const declared = argContext.bounds?.get(current.name);
-    if (!declared?.constraint || seen.has(current.name) || !keptBound(declared, argContext)) return false;
+    if (!declared?.constraint || seen.has(current.name) || !keepsBound(declared, argContext)) return false;
     seen.add(current.name);
     current = declared.constraint;
   }
   const argFqn = nominal.resolve(current, argContext);
-  return argFqn !== undefined && nominal.subtype(argFqn, boundFqn, argContext);
+  return (
+    argFqn !== undefined &&
+    nominal.subtype(argFqn, boundFqn, argContext) &&
+    nominal.argumentsWithin(current, argContext, bound, boundContext)
+  );
 }
 
 /**
- * Whether a type parameter keeps its bound as a real Dart bound in `context`.
- * The bounds that do not (a type parameter, an enum, a dynamic-like, the
+ * The text of the bound a type parameter keeps as a real Dart bound in `context`.
+ * The bounds that are not kept (a type parameter, an enum, a dynamic-like, the
  * owner's own class) are emitted as comments by `emitTypeParams`.
  */
-export function keepsBound(parameter: IRTypeParam, context: EmitContext): boolean {
-  return keptBound(parameter, context) !== undefined;
+export function keptBoundText(parameter: IRTypeParam, context: EmitContext): string | undefined {
+  return keptBound(parameter, context)?.emitted.text;
 }
 
 /**
@@ -192,24 +265,33 @@ export function keepsBound(parameter: IRTypeParam, context: EmitContext): boolea
  * is not provably within a bound that is kept is widened to it (`widenToBound`).
  */
 function keptBound(parameter: IRTypeParam, context: EmitContext): { type: IRType; emitted: Emitted } | undefined {
+  const adopted = adoptedBound(parameter);
+  if (adopted) return { type: adopted.type, emitted: emit(adopted.type, adopted.context) };
   const constraint = parameter.constraint;
-  if (!constraint) return undefined;
-  const emitted = emit(constraint, context);
-  const fqn = constraint.reference?.resolvedFQN;
-  if (emitted.admitsNull || fqn === undefined) return undefined;
-  const target = context.index.typeTarget(fqn);
+  return constraint && keepsBound(parameter, context) ? { type: constraint, emitted: emit(constraint, context) } : undefined;
+}
+
+/**
+ * Whether `keptBound` keeps it. Its type arguments are not looked at: they decide nothing here, and may lead back to
+ * the parameter itself (`T extends Node<T>`).
+ */
+function keepsBound(parameter: IRTypeParam, context: EmitContext): boolean {
+  if (adoptedBound(parameter)) return true;
+  const constraint = parameter.constraint;
+  const fqn = constraint?.reference?.resolvedFQN;
+  if (!constraint || fqn === undefined || emit({ ...constraint, genericArgs: undefined }, context).admitsNull) return false;
   // An enum is its value type in Dart (`enumValue`): no argument is "within" it by name. A hoisted object type
   // keeps its bound (the DAR-011 environments compile today), and an argument that is not within it is widened.
-  if (target?.kind === "enumValue") return undefined;
+  if (context.index.typeTarget(fqn)?.kind === "enumValue") return false;
   // A raw reference to the declaration's own class (`Container<C extends ContainerChild>` with
   // `type ContainerChild = Container`): Dart instantiates a raw type to its bounds, which is this one.
-  const owner = PARAM_OWNERS.get(parameter) ?? context.currentFQN;
+  const owner = context.index.paramOwners.get(parameter) ?? context.currentFQN;
   if (context.nominal && owner && !constraint.genericArgs?.length) {
     const resolved = context.nominal.resolve(constraint, context);
     const own = resolved ? context.index.typeTarget(resolved) : undefined;
-    if (resolved === owner && own?.kind === "type" && own.typeParams.length > 0) return undefined;
+    if (resolved === owner && own?.kind === "type" && own.typeParams.length > 0) return false;
   }
-  return { type: constraint, emitted };
+  return true;
 }
 
 /**
@@ -237,7 +319,8 @@ export function withSubstitution(
 ): EmitContext {
   if (!typeParams || typeParams.length === 0) return context;
   const scope = new Map(context.scope);
-  for (const [name, text] of instantiate(typeParams, args, argContext).scope) scope.set(name, text);
+  // A view of a declaration's members, not a type that is written: the clause itself says what was widened in it.
+  for (const [name, text] of instantiate(typeParams, args, { ...argContext, notes: undefined }).scope) scope.set(name, text);
   return { ...context, scope };
 }
 

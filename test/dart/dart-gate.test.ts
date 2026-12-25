@@ -551,4 +551,15 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
     writeFileSync(join(root, "i20_run.cjs"), 'require("./i20_probe.js");\nrequire("./i20_out.js");\n');
     expect(run("node", ["i20_run.cjs"], root)).toBe(readFileSync(resolve("def_files/synthetic/i20/main.expected"), "utf8"));
   }, 600_000);
+
+  test("dart2js reaches what a renamed or overriding member of a deep chain names (HG-10)", () => {
+    // Kinds that alternate over three levels, `JS$bar` as a member beside the renamed `bar`, a numbered overload
+    // below a member of that name, and generic overrides called with the bounds the chain gives them.
+    mkdirSync(join(root, "web"), { recursive: true });
+    copyFileSync(resolve("def_files/synthetic/hg10/runtime/main.dart"), join(root, "web", "hg10_main.dart"));
+    copyFileSync(resolve("def_files/synthetic/hg10/runtime/probe.js"), join(root, "hg10_probe.js"));
+    run("dart", ["compile", "js", "-o", "hg10_out.js", "web/hg10_main.dart"], root);
+    writeFileSync(join(root, "hg10_run.cjs"), 'require("./hg10_probe.js");\nrequire("./hg10_out.js");\n');
+    expect(run("node", ["hg10_run.cjs"], root)).toBe(readFileSync(resolve("def_files/synthetic/hg10/runtime/main.expected"), "utf8"));
+  }, 600_000);
 });

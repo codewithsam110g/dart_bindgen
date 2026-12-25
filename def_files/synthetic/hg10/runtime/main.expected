@@ -1,0 +1,20 @@
+method foo of FlipSub3
+2
+1
+method foo
+key JS$bar
+key bar
+key bar of LeafShadow
+10
+over number
+over string
+20
+x number
+x string
+key JS$dynamic
+30
+2
+3
+5
+kept
+7

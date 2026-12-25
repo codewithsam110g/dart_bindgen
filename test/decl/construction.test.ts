@@ -208,10 +208,12 @@ describe("a class TypeScript cannot construct has no Dart constructor (CA-16, DA
   test("an extends cycle or an unresolved parent does not loop or hide a constructor", async () => {
     const text = await dart(
       "export declare class Loop extends Loop2 {}\nexport declare class Loop2 extends Loop {}\nexport declare class Host extends Error {}",
-      ["HERITAGE_DROPPED"],
+      ["HERITAGE_CYCLE", "HERITAGE_CYCLE", "HERITAGE_DROPPED"],
     );
     expect(declarationOf(text, /class Host/)).toContain("external Host();");
-    expect(text).toContain("class Loop extends");
+    // Dart refuses the cycle, so neither clause is written (RC2-015).
+    expect(text).toMatch(/^class Loop \{/m);
+    expect(text).toMatch(/^class Loop2 \{/m);
   });
 });
 

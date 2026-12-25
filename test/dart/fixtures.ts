@@ -119,6 +119,10 @@ export const FIXTURE_SETS: Record<string, string[]> = {
   // I-20: an interface merged with a class is one Dart type; the shapes that were two
   // types before the fix, in a module and across two script files; see def_files/synthetic/i20/README.md.
   i20: ["merge", "globals_a", "globals_b"].map((name) => `def_files/synthetic/i20/${name}.d.ts`),
+  // HG-10 (RC2-010, 011, 012, 015, 016): the package:js class rules down a whole chain, type arguments against
+  // bounds, a class cycle and a barrel's own notes; see def_files/synthetic/hg10/README.md.
+  hg10: ["overrides", "arguments", "kinds", "cycle"].map((name) => `def_files/synthetic/hg10/${name}.d.ts`),
+  hg10_barrel: ["a", "index"].map((name) => `def_files/synthetic/hg10/barrel/${name}.d.ts`),
 };
 
 /**
