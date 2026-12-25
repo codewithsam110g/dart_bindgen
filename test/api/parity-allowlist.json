@@ -1,5 +1,5 @@
 {
-  "comment": "Files that differ from dart_bindgen@1.1.1, per target, with the decision that changed them (package:js: PJS-5, D-48; js_interop: I-08, D-50; OVL (RS-32), where a literal-keyed overload is named after its literal; I-04, where a declaration written with an initializer instead of a type annotation keeps the checker's type; EXP (I-16 to I-19), where defaults bind what the runtime has, an explicit re-export is not hidden by the stars it disagrees with, a barrel whose only export is a default is written, and `export =` of a global declaration resolves; and I-20, where an interface merged with a class of one name is one Dart type, the i20 set being new with that change). HG-9 (RC2-001 to RC2-007, RC2-018, VFY-003): the hg9 set is new with that brief, and each of its files is a shape 1.1.1 got wrong. Read by test/api/parity.test.ts. Only output that did not compile with 1.1.1 may be listed for a PJS change (D-48 rule 11); an I-04 file is listed even where 1.1.1's output compiled, because D-48 rule 11 yields to D-10 there (I-04 brief, recorded by the planner at the merge). Every other file of every corpus, the conformance cases and the CLI lines equal 1.1.1's byte for byte.",
+  "comment": "Files that differ from dart_bindgen@1.1.1, per target, with the decision that changed them (package:js: PJS-5, D-48; js_interop: I-08, D-50; OVL (RS-32), where a literal-keyed overload is named after its literal; I-04, where a declaration written with an initializer instead of a type annotation keeps the checker's type; EXP (I-16 to I-19), where defaults bind what the runtime has, an explicit re-export is not hidden by the stars it disagrees with, a barrel whose only export is a default is written, and `export =` of a global declaration resolves; and I-20, where an interface merged with a class of one name is one Dart type, the i20 set being new with that change). HG-10 (RC2-010 to RC2-012, RC2-015, RC2-016): the hg10 sets are new with that brief. HG-9 (RC2-001 to RC2-007, RC2-018, VFY-003): the hg9 set is new with that brief, and each of its files is a shape 1.1.1 got wrong. Read by test/api/parity.test.ts. Only output that did not compile with 1.1.1 may be listed for a PJS change (D-48 rule 11); an I-04 file is listed even where 1.1.1's output compiled, because D-48 rule 11 yields to D-10 there (I-04 brief, recorded by the planner at the merge). Every other file of every corpus, the conformance cases and the CLI lines equal 1.1.1's byte for byte.",
   "package:js": [
     {
       "set": "pjs",
@@ -255,6 +255,36 @@
       "set": "hg9",
       "path": "types.dart",
       "cause": "RC2-005: a member named like the only name its class is exported under is renamed"
+    },
+    {
+      "set": "hg10",
+      "path": "overrides.dart",
+      "cause": "RC2-010 (HG-10): an override has the type parameters the overridden method has in the output, down the whole chain"
+    },
+    {
+      "set": "hg10",
+      "path": "arguments.dart",
+      "cause": "RC2-011 (HG-10): a nullable argument, a default and an argument's own arguments are checked against the bound"
+    },
+    {
+      "set": "hg10",
+      "path": "kinds.dart",
+      "cause": "RC2-012 (HG-10): a renamed member hides nothing from the classes below, and no rename lands on a name that exists"
+    },
+    {
+      "set": "hg10",
+      "path": "cycle.dart",
+      "cause": "RC2-015 (HG-10): the extends clauses of a class cycle are left out"
+    },
+    {
+      "set": "hg10_barrel",
+      "path": "a.dart",
+      "cause": "D-48 rule 6: a type argument widened to its bound (the fixture of RC2-016, whose diagnostics are not in the file)"
+    },
+    {
+      "set": "hg10_barrel",
+      "path": "index.dart",
+      "cause": "D-48 rule 6: a type argument widened to its bound (the fixture of RC2-016, whose diagnostics are not in the file)"
     }
   ],
   "js_interop": [

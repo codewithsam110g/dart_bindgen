@@ -510,7 +510,7 @@ D-05–D-15 is in [history/plan-s0-s6.md](history/plan-s0-s6.md).
 - **Ref:** I-20, [milestones/I-20.md](milestones/I-20.md), `src/engine/semantic/merge.ts`, `src/engine/parser/type/typeRefernce.ts`, `def_files/synthetic/i20/`
 
 ### D-61: A `package:js` override bound Dart cannot match is a comment
-- **Status:** Accepted
+- **Status:** Superseded by D-63
 - **Scope:** area: emitter
 - **Date:** 2026-12-20
 - **Decision:** **Refines D-48 (rule 6) and D-49 (point 2).** When an override's type parameter has a bound that the overridden method's type parameter at that position does not have in Dart (it kept its bound as a comment), the override's bound is left out too and recorded in a comment beside the member; Dart requires an override's type-parameter bounds to match the overridden method's. Instance members with the same number of type parameters only.
@@ -524,4 +524,13 @@ D-05–D-15 is in [history/plan-s0-s6.md](history/plan-s0-s6.md).
 - **Decision:** **Refines D-59 and HD-18.** Every `show` and `hide` list is written from the public names the declaring library really wrote for a declaration: every overload, the type beside a value, a class's extension, and statics bound beside it. A renamed class brings the original's extension and statics, because a `typedef` cannot carry them. A literal overload keeps its key under a new name (`export { on as listen }` gives `listen_click`). The overloads of a re-exported `_fn` have the declaring library's names (`$fn_1` in `dart:js_interop` output, `JS$_fn_1` in `package:js` output, HD-30); a renamed export (`fn as _x`) is `JS$_x_1`. This adds names to barrels whose output compiled with `1.1.1`; none was removed from the 26 real packages (138 added). It overrides D-48 rule 11 for those files, which the parity allow-list names.
 - **Why:** barrels were written from other names than the library's own, so overloads were listed under names that no longer existed and extension members could not be called through a barrel (RC2-002 to RC2-004). One `dart:js_interop` name changes against 1.1.x: a barrel's `JS$_fn_1` becomes `$fn_1`, the name `export *` already gave it.
 - **Ref:** [HG-9](hardening/milestones/HG-9.md), `settleReExports` in `src/engine/emitter/packagejs/index.ts`
+
+### D-63: A `package:js` override has the type parameters its overridden method has in the output
+- **Status:** Accepted
+- **Scope:** area: emitter
+- **Date:** 2026-12-25
+- **Decision:** An override takes the number and the bounds of its type parameters from the method at the top of its chain, as that method is written in the output, at any depth. Where that differs from TypeScript, the override has a comment and a `BOUND_WIDENED` diagnostic (D-61 gave the comment only). Supertypes whose generic methods no single override can match are not kept together: the further one is left out with `HERITAGE_MEMBER_CONFLICT`. What a class inherits is read from the class bodies written above it, so a member renamed into an extension (D-49 point 5) hides nothing below, and a rename never lands on a name that is taken (`JS$bar_2`).
+- **Why:** the rules looked one level up and at the declarations, so a third level, a second bound or an earlier rename gave Dart the compiler rejects (RC2-010, RC2-012). The new rule changes one file of the 26 real packages and none of the gate corpora.
+- **Supersedes:** D-61. It compared an override with the nearest overridden method's declaration, which is right only when that method kept its own bounds.
+- **Ref:** [HG-10](hardening/milestones/HG-10.md), `genericsRoot` and `matchBounds` in `src/engine/emitter/packagejs/declarations.ts`
 

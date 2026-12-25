@@ -223,6 +223,7 @@ export function planPublicNames(
           const unavailable = (name: string) => declaredAliases.has(name) || context.plan.isDeclared(name);
           const expected =
             keyed !== undefined && !plainNames().has(keyed) && !unavailable(keyed) ? keyed : numbered;
+          if (context.notes) context.notes.length = 0;
           const lines = aliasFor(input, index, context, emitters, {
             fqn,
             symbol,
@@ -247,6 +248,10 @@ export function planPublicNames(
           aliasLines.push(...lines, "");
           if (facet.ir.kind === IRDeclKind.Class || facet.ir.kind === IRDeclKind.Interface || facet.ir.kind === IRDeclKind.Enum) {
             exportFrom(declaredIn, [own], "companions");
+          }
+          // What lowering a type found, which no diagnostic of the declaring library says about this one (RC2-016).
+          for (const [message, code] of new Map((context.notes ?? []).map((note) => [note.message, note.code]))) {
+            diagnose(code, element.name, `${element.name}: ${message}`);
           }
         }
       }

@@ -116,13 +116,13 @@ each row.
 | `RC2-007` | mergeClassInterface (I-20) ignores isStatic and rejects public modifier, splitting valid TS merges into Box / Box_2 | high | Agree | R | D-60 | HG-9 | Fixed (HG-9) |
 | `RC2-008` | Watch mode violates D-16 when a symlinked dependency directory (node_modules/pkg) is removed while its target remains | high→medium | Qualified | R | D-16, D-51 | HG-11 | Open |
 | `RC2-009` | Watch mode StatementCache replays stale I-04 inferred types when a sibling value in the same file changes | high | Agree | R | D-16, D-53 | HG-11 | Open |
-| `RC2-010` | package:js overrideBounds (D-61) fails dart analyze and dart2js on 3-level chains, differing bounds, and missing bounds | high→medium | Qualified | R | D-61 | HG-10 | Open |
-| `RC2-011` | package:js widenToBound fails dart analyze and dart2js on nullable type arguments and non-conforming defaults | high→medium | Qualified | R | D-48 | HG-10 | Open |
-| `RC2-012` | package:js MEMBER_KIND_CONFLICT fails on 3-level chains, silently shadows existing JS$name, and over-renames overloads | high→medium | Qualified | R | D-49 | HG-10 | Open |
+| `RC2-010` | package:js overrideBounds (D-61) fails dart analyze and dart2js on 3-level chains, differing bounds, and missing bounds | high→medium | Qualified | R | D-61 | HG-10 | Fixed (HG-10) |
+| `RC2-011` | package:js widenToBound fails dart analyze and dart2js on nullable type arguments and non-conforming defaults | high→medium | Qualified | R | D-48 | HG-10 | Fixed (HG-10) |
+| `RC2-012` | package:js MEMBER_KIND_CONFLICT fails on 3-level chains, silently shadows existing JS$name, and over-renames overloads | high→medium | Qualified | R | D-49 | HG-10 | Fixed (HG-10) |
 | `RC2-013` | Path traversal in writeFiles and linkPackage, plus cross-drive Windows GeneratedFile.path escape | high→medium | Qualified | A | D-40 | HG-11 | Open |
-| `RC2-014` | Module-level mutable activeProgram in package:js emitter violates D-20 and retains ProgramIndex | medium | Agree | A | D-20 | HG-10 | Open |
-| `RC2-015` | Direct class extends cycle in package:js bypasses HERITAGE_CYCLE and fails Dart compilation | medium→low | Agree | M | D-48 | HG-10 | Open |
-| `RC2-016` | package:js planPublicNames silently drops BOUND_WIDENED diagnostics on renamed re-exports | medium→low | Agree | R | D-49 | HG-10 | Open |
+| `RC2-014` | Module-level mutable activeProgram in package:js emitter violates D-20 and retains ProgramIndex | medium | Agree | A | D-20 | HG-10 | Fixed (HG-10) |
+| `RC2-015` | Direct class extends cycle in package:js bypasses HERITAGE_CYCLE and fails Dart compilation | medium→low | Agree | M | D-48 | HG-10 | Fixed (HG-10) |
+| `RC2-016` | package:js planPublicNames silently drops BOUND_WIDENED diagnostics on renamed re-exports | medium→low | Agree | R | D-49 | HG-10 | Fixed (HG-10) |
 | `RC2-017` | I-04 (D-53) inferred-type lowering degrades bigint, null, undefined, and strict optional-property unions | medium | Agree | R | D-53 | HG-11 | Open |
 | `RC2-018` | OVL (D-57) keyLiterals fails to skip a parameter position with a single repeated literal | medium | Agree | R | D-57 | HG-9 | Fixed (HG-9) |
 | `RC2-019` | Path, identity, empty MemoryFileSystem, and Windows CLI path-display defects | medium→low | Agree | M | D-51 | HG-11 | Open |

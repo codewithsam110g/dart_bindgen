@@ -425,7 +425,7 @@ function renderLibrary(
         message,
       });
     }
-    plan.noteDeclaration(emitted.lines, declaredMemberNames(facet.ir));
+    plan.noteDeclaration(emitted.lines, declaredMemberNames(facet.ir, index));
     for (const line of emitted.lines) declareTopLevel(plan, line);
     if (emitted.lines.length > 0) body.push(...emitted.lines, "");
     for (const diagnostic of emitted.diagnostics) {

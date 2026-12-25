@@ -91,7 +91,7 @@ outside session checks the fixed code.
 | HG-7 | Watch state | CA-02, DAR-016, DAR-017, CA-15 | — | Done 2026-12-12 — [brief](milestones/HG-7.md) (CA-02 already fixed by HG-3 Phase B; proven here) |
 | HG-8 | Records, tests and docs; every documented number re-measured last | CA-21, CA-22, CA-23, CA-24, CA-27, CA-28, CA-29 | HD-09, HD-10, HD-29 | Done 2026-12-12 — [brief](milestones/HG-8.md) (also `PLN-013`, found by the HD-10 validator) |
 | HG-9 | `2.0.0` names, exports and merging, both outputs (high: RC2-001, RC2-002, RC2-007) | RC2-001 to RC2-007, RC2-018, VFY-003 | HD-30 | Done 2026-12-25 — [brief](milestones/HG-9.md) |
-| HG-10 | `2.0.0` `package:js` backend | RC2-010, RC2-011, RC2-012, RC2-014, RC2-015, RC2-016 | — | In progress — [brief](milestones/HG-10.md) |
+| HG-10 | `2.0.0` `package:js` backend | RC2-010, RC2-011, RC2-012, RC2-014, RC2-015, RC2-016 | D-63 | Done 2026-12-25 — [brief](milestones/HG-10.md) |
 | HG-11 | `2.0.0` watch mode, API paths, inferred types, dependencies, docs and tests (high: RC2-009) | RC2-008, RC2-009, RC2-013, RC2-017, RC2-019 to RC2-024 | HD-30 | In progress — [brief](milestones/HG-11.md) |
 
 Duplicates (`CA-10`, `DAR-004`, `DAR-012`, `DAR-014`, `DAR-018`, `DAR-019`, `DAR-020`, `DAR-022`) close with their twin

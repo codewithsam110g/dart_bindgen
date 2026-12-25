@@ -126,6 +126,10 @@ export const FIXTURE_SETS: Record<string, string[]> = {
     (name) => `def_files/synthetic/hg9/${name}.d.ts`,
   ),
   hg9_root: ["def_files/synthetic/hg9/root/lib.d.ts"],
+  // HG-10 (RC2-010, 011, 012, 015, 016): the package:js class rules down a whole chain, type arguments against
+  // bounds, a class cycle and a barrel's own notes; see def_files/synthetic/hg10/README.md.
+  hg10: ["overrides", "arguments", "kinds", "cycle"].map((name) => `def_files/synthetic/hg10/${name}.d.ts`),
+  hg10_barrel: ["a", "index"].map((name) => `def_files/synthetic/hg10/barrel/${name}.d.ts`),
 };
 
 /**

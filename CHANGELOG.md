@@ -67,6 +67,10 @@ All notable changes to this project will be documented in this file.
   (D-62): every overload under its real name, the type beside a value, and a
   class's extension and statics. An explicit re-export wins over `export *`
   under each of those names.
+- `package:js`: generic overrides, renamed members and class cycles compile at
+  any depth of a class hierarchy (D-63), a nullable or defaulted type argument
+  is checked against its bound, and a library that re-exports a declaration
+  under another name reports what it had to widen.
 - `package:js`: the overloads of an exported `_fn` are `JS$_fn_1`, `JS$_fn_2`.
   They were `_fn_1`, `_fn_2`, which no other library could call.
 - An interface and a class of the same name are one Dart type with the members
