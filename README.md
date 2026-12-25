@@ -89,7 +89,7 @@ Measured on Dart SDK 3.13 (`package:js` 0.6.7 and `package:web` 1.1.2):
 | three.js (`Three.Core.d.ts`, 420 libraries) | 0 errors, 0 warnings in both targets (was 8,342 errors) |
 | `js_facade_gen` reference cases (90) | 64 parity, 19 deliberately improved, 2 differ, 5 out of scope, all analyzer-clean |
 | End-to-end runtime suite (`h3-js`, `three`, `leaflet`) | Generated Dart programs match the real JavaScript libraries at runtime in both targets |
-| 1,729-file stress corpus | No throws, no returned errors, no emission-error markers |
+| 1,790-file stress corpus, both targets | No throws, no returned errors, no emission-error markers |
 
 On `package:js`, the only analyzer output on the gated corpora is the expected
 `dart:html` deprecation info. On `dart:js_interop`, analyzer output is empty.
@@ -494,8 +494,10 @@ numbered names for all of these.
 
 What `dart:js_interop` rules out is never silent: a member named like an
 `Object` member (`toString`) binds as `JS$toString` (matching HD-28) and keeps
-its key; leading-underscore exports (`_helper`) become public `$`-prefixed names
-(`$helper` with `@JS("_helper")`); a static
+its key; an exported name with a leading underscore (`_helper`) is public as
+`JS$_helper` with `@JS("_helper")`, as in every version since `1.0.0` (its
+overloads are `$helper_1`, `$helper_2` here, and `JS$_helper_1`, `JS$_helper_2`
+in `package:js` output); a static
 that clashes with an inherited instance member is a top-level `Owner_name`
 binding; heritage on a JavaScript type with no extension type to implement is
 dropped with the `HERITAGE_DROPPED` diagnostic and a comment on the type; a
@@ -516,8 +518,8 @@ the js_interop libraries with the same expected output, alongside a live
 
 On 26 widely used npm packages (three.js, PixiJS, Chart.js, D3, MapLibre,
 OpenLayers, Tone.js, RxJS, Phaser, Cesium and others), the js_interop output of
-every one analyzes with no errors and compiles under dart2js; the package:js
-output, held to v1's, compiles for 9 of them. The run, its method and the
+every one analyzes with no errors and compiles under dart2js, and so does the
+`package:js` output of all 26 (9 of them compiled at `1.x`). The run, its method and the
 remaining warnings are in [docs/v2-real-packages.md](docs/v2-real-packages.md).
 
 ### What counts as input, and when a run fails
@@ -549,9 +551,9 @@ understand.
   rebuild: syntax errors (nothing is written while one stands), warnings, the
   link summary and, with `-lv`, the detailed records. Each rebuild writes the
   same files a cold run would (`pnpm test:incremental`, `pnpm bench`). An edit
-  to a file few others import rebuilds in about 10–50 ms on the bundled
+  to a file few others import rebuilds in about 10–80 ms on the bundled
   corpora; an edit to a file most of three.js imports (`Vector3.d.ts`) takes
-  about 0.25 s, against about 0.95 s for a cold build (default output,
+  about 0.35 s, against about 0.95 s for a cold build (default output,
   `pnpm bench`, measured for `2.0.0`, HD-09).
 
 ### Coming from js_facade_gen
@@ -841,6 +843,13 @@ console.log(Object.keys(library.files).includes("lib.dom.d.ts")); // true
 console.log(library.files["lib.es5.d.ts"].length);
 ```
 
+The library reports a misuse by throwing a `DartBindgenError` (its `code` is
+`INVALID_INPUT` here): `writeFiles` refuses, before writing anything, a path
+that is absolute or leaves the output directory, and `linkPackage` refuses a
+package or scope named `.` or `..` and a file that would land outside the
+package. A `GeneratedFile.path` is always relative and inside; a dependency on
+another Windows drive is placed under the drive's letter (`D/lib/dep.dart`).
+
 Everything exported from the two entries follows semver; the IR, `ts-morph` and
 TypeScript objects are in no public type.
 
@@ -859,7 +868,7 @@ pnpm bench                # watch rebuild latency per corpus, each build verifie
 pnpm browser-types        # platform-type registry checked against the installed Dart SDK
 pnpm web-types            # js_interop's package:web registry checked against package:web
 pnpm real-packages        # both outputs on real npm packages (docs/v2-real-packages.md)
-pnpm test:stress          # the full 1,729-file corpus (opt-in, ~2 min)
+pnpm test:stress          # the full 1,790-file corpus in both targets (opt-in, ~4 min)
 pnpm exec tsc --noEmit
 pnpm build
 ```

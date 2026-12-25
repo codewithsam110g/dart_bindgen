@@ -35,8 +35,18 @@ function directoryPrefixes(path: string): string[] {
   return prefixes;
 }
 
+/** Only a root directory (`/`, `C:/`) is spelled with a trailing separator. */
 function isPrefix(prefix: string, path: string): boolean {
-  return path.startsWith(prefix) && (path.length === prefix.length || path[prefix.length] === "/");
+  return (
+    path.startsWith(prefix) &&
+    (prefix.endsWith("/") || path.length === prefix.length || path[prefix.length] === "/")
+  );
+}
+
+/** `path`, which lies under `from`, named under `to` instead. */
+function rebase(path: string, from: string, to: string): string {
+  const rest = path.slice(from.length).replace(/^\//, "");
+  return rest === "" ? to : `${to.replace(/\/$/, "")}/${rest}`;
 }
 
 /**
@@ -81,7 +91,7 @@ export function createFileIdentities(
     for (;;) {
       const parent = dirname(current);
       if (parent === current) break;
-      tail.unshift(current.slice(parent.length + 1));
+      tail.unshift(current.slice(parent.length).replace(/^\//, ""));
       current = parent;
       const real = realpathOf(current);
       if (real !== current) {
@@ -119,13 +129,13 @@ export function createFileIdentities(
     if (user !== undefined) return user;
     if (realpath === undefined) return path;
     for (const [real, user] of inputDirectories) {
-      if (isPrefix(real, path) && real !== path) return `${user}${path.slice(real.length)}`;
+      if (isPrefix(real, path) && real !== path) return rebase(path, real, user);
     }
     let best: [string, string] | undefined;
     for (const record of symlinkPrefixes) {
       if (isPrefix(record[0], path) && (best === undefined || record[0].length > best[0].length)) best = record;
     }
-    return best === undefined ? path : `${best[1]}${path.slice(best[0].length)}`;
+    return best === undefined ? path : rebase(path, best[0], best[1]);
   };
 
   return { canonicalOf, displayOf };

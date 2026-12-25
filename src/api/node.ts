@@ -20,6 +20,7 @@ import {
 } from "fs";
 import { mkdir, writeFile } from "fs/promises";
 import path from "path";
+import { DartBindgenError } from "../errors";
 import type { DirectoryEntry, FileSystem } from "./types";
 import { currentPathFlavor, fromCorePath, toCorePath, type PathFlavor } from "./paths";
 
@@ -115,16 +116,39 @@ export interface WriteOptions {
 }
 
 /**
+ * Whether `filePath` names a file below `root`: relative on every platform, and
+ * not led out by `..`. Links already on disk are followed, not judged.
+ */
+function staysInside(root: string, filePath: string): boolean {
+  if (path.posix.isAbsolute(filePath) || path.win32.isAbsolute(filePath)) return false;
+  const relative = path.relative(root, path.resolve(root, ...filePath.split("/")));
+  return relative !== "" && relative.split(path.sep)[0] !== ".." && !path.isAbsolute(relative);
+}
+
+/**
  * Writes generated files under `directory` (relative to the current
  * directory when it is relative), creating directories as needed, in order.
  * Returns the native paths written. Call it only for a result with
  * `ok: true`: a failed run has no files.
+ *
+ * @throws DartBindgenError (`INVALID_INPUT`), before anything is written, when
+ *   a file's path is absolute or leaves `directory`.
  */
 export async function writeFiles(
   files: readonly OutputFile[],
   directory: string,
   options: WriteOptions = {},
 ): Promise<string[]> {
+  const root = path.resolve(directory);
+  const escaping = files.filter((file) => !staysInside(root, file.path));
+  if (escaping.length > 0) {
+    throw new DartBindgenError(
+      `An output path is relative and stays inside the output directory (got ${escaping
+        .map((file) => JSON.stringify(file.path))
+        .join(", ")})`,
+      "INVALID_INPUT",
+    );
+  }
   const written: string[] = [];
   for (const file of files) {
     const target = path.join(directory, ...file.path.split("/"));

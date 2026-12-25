@@ -6,7 +6,7 @@
  * (D-43); the phase itself is target-agnostic.
  */
 
-import { extname, join, relative } from "@/paths";
+import { extname, join, relative, isAbsolute, rootOf } from "@/paths";
 import { Symbol } from "@/symbol";
 import { ResolvedModuleExport } from "@/symbol/exports";
 import { sourceFileOfFQN } from "@/symbol/fqn";
@@ -207,6 +207,17 @@ function deriveOutputPath(
   outDir: string,
 ): string {
   let relPath = relative(inputRoot, sourceFile);
+
+  // There is no relative path to another Windows drive or UNC share; such a
+  // dependency goes under a folder named after it (`D/lib`, `server/share/lib`),
+  // so no output path is absolute. Drive letters differ by case only in spelling.
+  if (isAbsolute(relPath)) {
+    const root = rootOf(relPath);
+    relPath =
+      root.toLowerCase() === rootOf(inputRoot).toLowerCase()
+        ? relative(inputRoot, rootOf(inputRoot) + relPath.slice(root.length))
+        : `${root.replace(/:/g, "")}${relPath.slice(root.length)}`.replace(/^\/+/, "");
+  }
 
   // Strip leading "../" so dependency files outside inputRoot stay in outDir.
   const segments = relPath.split(/[\\/]/);

@@ -20,6 +20,8 @@ class MemoryFiles implements MemoryFileSystem {
 
   constructor(files: FileMap | undefined, currentDirectory: string | undefined) {
     this.currentDirectory = currentDirectory;
+    // The root exists before any file does.
+    this.directories.set("/", new Set());
     for (const [path, content] of Object.entries(files ?? {})) this.writeFile(path, content);
   }
 
@@ -107,6 +109,9 @@ export function createMemoryFileSystem(
  * @param files The package's files by path inside the package (`index.d.ts`,
  *   `lib/util.d.ts`, `package.json` when its `types` field matters).
  * @param options.directory The `node_modules` directory to link into. Default `/node_modules`.
+ * @throws DartBindgenError (`INVALID_INPUT`) when `name` is not a package name
+ *   (`.` and `..` are not, scoped or not), a file would land outside the
+ *   package, or the directory is relative.
  */
 export function linkPackage(
   fileSystem: MemoryFileSystem,
@@ -114,7 +119,12 @@ export function linkPackage(
   files: FileMap,
   options: { directory?: string } = {},
 ): void {
-  if (typeof name !== "string" || !/^(@[^/\s]+\/)?[^/\s@][^/\s]*$/.test(name) || name === "." || name === "..") {
+  if (
+    typeof name !== "string" ||
+    !/^(@[^/\s]+\/)?[^/\s@][^/\s]*$/.test(name) ||
+    // Neither the scope nor the package may be a step in the path.
+    name.split("/").some((segment) => /^@?\.\.?$/.test(segment))
+  ) {
     throw new DartBindgenError(
       `A package name is "name" or "@scope/name" (got ${JSON.stringify(name)})`,
       "INVALID_INPUT",

@@ -1,7 +1,7 @@
-import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "fs";
 import { join } from "path";
 import { describe, expect, test, vi } from "vitest";
-import { generate } from "../../src/api/index";
+import { DartBindgenError, generate } from "../../src/api/index";
 import { collectInputs, createNodeFileSystem, fromCorePath, toCorePath, writeFiles } from "../../src/api/node";
 import { scratchDirectory } from "./fixtures";
 
@@ -107,6 +107,25 @@ describe("writeFiles", () => {
     expect(written).toEqual([join(root, "out/b.dart"), join(root, "out/nested/deeper/a.dart")]);
     expect(seen).toEqual([`b.dart=${written[0]}`, `nested/deeper/a.dart=${written[1]}`]);
     expect(readFileSync(written[1], "utf-8")).toBe("A");
+  });
+
+  // Every file is checked before any is written, so the good one is not there either.
+  test.each(["../escaped.dart", "a/../../escaped.dart", "/tmp/absolute.dart", "C:\\x.dart", "\\\\srv\\sh\\x.dart", "", "."])(
+    "refuses %j and writes nothing",
+    async (path) => {
+      const root = scratchDirectory();
+      const files = [{ path: "good.dart", content: "G" }, { path, content: "E" }];
+      await expect(writeFiles(files, join(root, "out"))).rejects.toThrow(DartBindgenError);
+      expect(existsSync(join(root, "out"))).toBe(false);
+      expect(existsSync(join(root, "escaped.dart"))).toBe(false);
+    },
+  );
+
+  test("a name that only begins with dots is inside", async () => {
+    const root = scratchDirectory();
+    await writeFiles([{ path: "..a.dart", content: "A" }, { path: "a/../b.dart", content: "B" }], join(root, "out"));
+    expect(readFileSync(join(root, "out/..a.dart"), "utf-8")).toBe("A");
+    expect(readFileSync(join(root, "out/b.dart"), "utf-8")).toBe("B");
   });
 });
 

@@ -24,8 +24,8 @@ up when emission breaks.
 | `package:js` | **26 of 26** | **0** | 0 |
 
 The generator never threw and never returned a generation error, in either
-format, and `package:js` output has no `EMIT_ERROR`. It wrote 2,437 libraries
-in `package:js` output and 2,430 in `js_interop` output.
+format, and `package:js` output has no `EMIT_ERROR`. It wrote 2,439 libraries
+in `package:js` output and 2,432 in `js_interop` output.
 
 | Package | Version | Libraries (`package:js` / `js_interop`) | `package:js` errors | `package:js` dart2js | `js_interop` errors | `js_interop` dart2js |
 |---|---|---|---|---|---|---|
@@ -38,17 +38,17 @@ in `package:js` output and 2,430 in `js_interop` output.
 | pixi.js | 8.23.0 | 705 / 704 | 0 | ok | 0 | ok |
 | @types/google.maps | 3.67.1 | 1 / 1 | 0 | ok | 0 | ok |
 | monaco-editor | 0.58.0 | 1 / 1 | 0 | ok | 0 | ok |
-| konva | 10.14.0 | 34 / 33 | 0 | ok | 0 | ok |
+| konva | 10.14.0 | 35 / 34 | 0 | ok | 0 | ok |
 | phaser | 4.3.0 | 2 / 2 | 0 | ok | 0 | ok |
 | pdfjs-dist | 6.5.438 | 56 / 56 | 0 | ok | 0 | ok |
 | @types/lodash | 4.17.28 | 4 / 4 | 0 | ok | 0 | ok |
 | rxjs | 7.8.2 | 190 / 190 | 0 | ok | 0 | ok |
 | dayjs | 1.11.23 | 4 / 4 | 0 | ok | 0 | ok |
-| socket.io-client | 4.8.4 | 25 / 24 | 0 | ok | 0 | ok |
+| socket.io-client | 4.8.4 | 25 / 25 | 0 | ok | 0 | ok |
 | hls.js | 1.7.5 | 1 / 1 | 0 | ok | 0 | ok |
 | marked | 18.4.1 | 1 / 1 | 0 | ok | 0 | ok |
 | highlight.js | 11.12.0 | 1 / 1 | 0 | ok | 0 | ok |
-| @types/jquery | 4.0.1 | 4 / 4 | 0 | ok | 0 | ok |
+| @types/jquery | 4.0.1 | 5 / 5 | 0 | ok | 0 | ok |
 | ol | 10.11.0 | 176 / 175 | 0 | ok | 0 | ok |
 | @types/howler | 2.2.13 | 1 / 1 | 0 | ok | 0 | ok |
 | @types/matter-js | 0.20.2 | 1 / 1 | 0 | ok | 0 | ok |
@@ -64,7 +64,7 @@ is set for `hls.js` and `konva`: their script builds put the default export on
 the global itself (`window.Hls` is the Hls class, `window.Konva` the Konva
 object), so `export default X` binds the root, not `<root>.default`.
 
-The figures are from the I-09 run (2026-12-20, Dart SDK 3.13.5), taken both
+The library counts are from the HG-11 run (2026-12-25). The other figures are from the I-09 run (2026-12-20, Dart SDK 3.13.5), taken both
 through a symlinked path (`/tmp` on macOS) and through the real paths: the two
 runs are byte-identical for all 26 packages in both outputs, and a pnpm install
 of the same versions (`--ignore-scripts`) compiles 26 of 26 in both outputs.
@@ -124,7 +124,7 @@ Those fixes changed no `package:js` output; `package:js` output got its own, bel
 No errors. In the 2026-12-12 baseline run, three kinds of warning and info appeared from the declarations themselves:
 
 - `UNUSED_ELEMENT` (4) and `UNUSED_ELEMENT_PARAMETER` (1), in chart.js:
-  exported overloaded functions whose TypeScript names start with `_` were emitted as Dart-private names; subsequent `js_interop` fixes (D-34) rename overloaded leading-underscore exports to `$name` public names so they are callable from other libraries.
+  exported overloaded functions whose TypeScript names start with `_` were emitted as Dart-private names; subsequent `js_interop` fixes (D-34) rename overloaded leading-underscore exports to `$name_1`, `$name_2` public names so they are callable from other libraries (an un-overloaded one is `JS$_name`, HD-30).
 - `DOC_DIRECTIVE_UNKNOWN` (maplibre, 16): the TypeScript doc tag
   `{@inheritDoc}` was copied into the doc comment, where Dart reads it as a doc
   directive; `js_interop` now strips `{@inheritDoc}` tags from emitted doc comments (D-34).

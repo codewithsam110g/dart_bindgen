@@ -60,13 +60,38 @@ function parseInferredType(declaration: InferredDeclaration): IRType {
     );
   }
 
-  const result =
+  const result = lower(resolved, isOptionalMember(declaration));
+  result.loc = sourceLocationOf(declaration);
+  return result;
+}
+
+function isOptionalMember(declaration: InferredDeclaration): boolean {
+  return ts.Node.isPropertyDeclaration(declaration) && declaration.hasQuestionToken();
+}
+
+/**
+ * `T | null` and `T | undefined` lower as the written union does: `T`, marked
+ * nullable. The `undefined` that `?` adds under `strictNullChecks` is what the
+ * member's optional flag already says, so it marks nothing.
+ */
+function lower(resolved: ts.Type, optional: boolean): IRType {
+  const members = resolved.isUnion() ? resolved.getUnionTypes() : [];
+  if (members.some((member) => member.isNull() || member.isUndefined())) {
+    const nullable = members.some((member) => member.isNull() || (member.isUndefined() && !optional));
+    if (members.every((member) => member.isNull() || member.isUndefined())) {
+      return { kind: TypeKind.Any, name: TypeKind.Any, isNullable: true };
+    }
+    const value = lower(resolved.getNonNullableType(), false);
+    // The text of a type with no Dart form stays the whole union's.
+    if (value.kind === TypeKind.Unsupported) return unsupportedOf(oneLine(resolved.getText()));
+    return { ...value, isNullable: value.isNullable || nullable };
+  }
+  return (
     enumReferenceOf(resolved) ??
     literalOf(resolved) ??
     primitiveOf(resolved) ??
-    unsupportedOf(oneLine(resolved.getText()));
-  result.loc = sourceLocationOf(declaration);
-  return result;
+    unsupportedOf(oneLine(resolved.getText()))
+  );
 }
 
 function oneLine(text: string): string {
@@ -128,6 +153,12 @@ function primitiveOf(resolved: ts.Type): IRType | undefined {
   }
   if (resolved.isBoolean()) {
     return { kind: TypeKind.Boolean, name: TypeKind.Boolean, isNullable: false };
+  }
+  if (resolved.getFlags() & ts.ts.TypeFlags.BigInt) {
+    return { kind: TypeKind.BigInt, name: TypeKind.BigInt, isNullable: false };
+  }
+  if (resolved.isNull() || resolved.isUndefined()) {
+    return { kind: TypeKind.Undefined, name: TypeKind.Undefined, isNullable: true };
   }
   // The checker answers `any` for a name it cannot resolve and for an
   // unresolved initializer; a written `any` or `unknown` maps to `Any`, so

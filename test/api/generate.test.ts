@@ -307,3 +307,27 @@ describe("runs are independent (D-20)", () => {
     expect(c.files[0].content).toBe(a.files[0].content);
   });
 });
+
+describe("output paths of a dependency the base path has no relative path to", () => {
+  test.each([
+    ["another drive", "D:/lib/dep.d.ts", "D/lib/dep.dart"],
+    ["the same drive in another case", "c:/lib/dep.d.ts", "lib/dep.dart"],
+  ])("%s is placed inside, and imported from where it is", async (_, dependency, expected) => {
+    for (const target of ["js_interop", "package:js"] as const) {
+      const result = await generate({
+        fileSystem: createMemoryFileSystem({
+          "C:/proj/main.d.ts": 'import { Dep } from "dep";\nexport declare const d: Dep;\n',
+          [dependency]: "export interface Dep { x: number; }\n",
+          "C:/proj/tsconfig.json": JSON.stringify({ compilerOptions: { paths: { dep: [dependency] } } }),
+        }),
+        inputs: ["C:/proj/main.d.ts"],
+        tsconfig: "C:/proj/tsconfig.json",
+        target,
+      });
+      const paths = result.files.map((file) => file.path);
+      expect(paths).toContain(expected);
+      const main = result.files.find((file) => file.path === "main.dart")!;
+      expect(main.content).toContain(`import '${expected}' show Dep;`);
+    }
+  });
+});

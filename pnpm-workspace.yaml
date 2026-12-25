@@ -1,2 +1,5 @@
 ignoredBuiltDependencies:
   - esbuild
+# jsdom 26 asks for parse5 7, which has no patched release (HD-12). Dev only: the e2e Leaflet setup.
+overrides:
+  "jsdom>parse5": ^8.1.1

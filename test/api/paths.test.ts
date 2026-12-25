@@ -1,6 +1,8 @@
 import { posix } from "path";
 import { describe, expect, test } from "vitest";
 import * as core from "../../src/paths";
+import { nativePathsInLine } from "../../src/reporting/path";
+import { createFileIdentities } from "../../src/resolution/identities";
 import { fromCorePath, toCorePath } from "../../src/api/paths";
 
 /**
@@ -107,5 +109,41 @@ describe("native paths at the edge (h)", () => {
       expect(core.isAbsolute(corePath)).toBe(true);
       expect(core.basename(corePath)).toBe(native.split("\\").pop());
     }
+  });
+});
+
+describe("rare path shapes", () => {
+  test("a share written without its trailing slash still separates what is joined to it", () => {
+    expect(core.rootOf("//server/share")).toBe("//server/share/");
+    expect(core.join("//server/share", "a")).toBe("//server/share/a");
+    expect(core.resolve("//server/share")).toBe("//server/share/");
+    expect(core.relative("//server/share", "//server/share/a/b")).toBe("a/b");
+    expect(core.isInside("//server/share", "//server/share/a")).toBe(true);
+  });
+
+  test("a deleted file below a drive root keeps every letter of its path", () => {
+    const realpath = (path: string) => (path === "c:/" ? "C:/" : path);
+    const identities = createFileIdentities(["C:/proj/a.d.ts"], realpath);
+    expect(identities.canonicalOf("c:/proj/missing.d.ts")).toBe("C:/proj/missing.d.ts");
+  });
+
+  test("a file under a linked root directory is shown through the link", () => {
+    // `D:/x` leads to the drive `C:/`, so what is real below the root is shown below `D:/x`.
+    const realpath = (path: string) => path.replace(/^D:\/x\/?/, "C:/");
+    const identities = createFileIdentities(["D:/x/a.d.ts"], realpath);
+    expect(identities.displayOf("C:/lib/b.d.ts")).toBe("D:/x/lib/b.d.ts");
+  });
+
+  // What the CLI prints for `-l` on Windows (I-13), for paths that hold spaces.
+  test.each([
+    ["  1. C:/Program Files/my app/a.d.ts", "  1. C:\\Program Files\\my app\\a.d.ts"],
+    ["error at C:/Program Files/my app/a.d.ts:1:1", "error at C:\\Program Files\\my app\\a.d.ts:1:1"],
+    ["    ↳ candidates: C:/a b/x.d.ts, C:/c d/y.d.mts", "    ↳ candidates: C:\\a b\\x.d.ts, C:\\c d\\y.d.mts"],
+    ["    ↳ from: //srv/share/a b/x.d.cts", "    ↳ from: \\\\srv\\share\\a b\\x.d.cts"],
+    ["  [path] ../lib/x.d.ts", "  [path] ../lib/x.d.ts"],
+    ['see /// <reference path="./a"> and a / b', 'see /// <reference path="./a"> and a / b'],
+  ])("shows the paths of %j natively", (line, shown) => {
+    expect(nativePathsInLine(line, "win32")).toBe(shown);
+    expect(nativePathsInLine(line, "linux")).toBe(line);
   });
 });

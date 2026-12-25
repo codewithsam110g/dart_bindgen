@@ -16,6 +16,12 @@ describe("createMemoryFileSystem", () => {
     expect(fs.readFile("/proj/missing.d.ts")).toBeUndefined();
   });
 
+  test("has its root directory before it holds any file", () => {
+    const fs = createMemoryFileSystem({});
+    expect(fs.directoryExists("/")).toBe(true);
+    expect(fs.readDirectory("/")).toEqual([]);
+  });
+
   test("a path without a leading slash is relative to the root: there is no current directory", () => {
     const fs = createMemoryFileSystem({ "lib/a.d.ts": "A", "./b.d.ts": "B" });
     expect([...fs.files().keys()]).toEqual(["/b.d.ts", "/lib/a.d.ts"]);
@@ -70,6 +76,11 @@ describe("linkPackage", () => {
     ["a path in the name", "a/b"],
     ["a relative name", ".."],
     ["a scope without a name", "@scope"],
+    ["a scope without a scope name", "@/pkg"],
+    ["a parent step as the package", "@scope/.."],
+    ["a current step as the package", "@scope/."],
+    ["a parent step as the scope", "@../pkg"],
+    ["a current step as the scope", "@./pkg"],
   ])("refuses %s", (_, name) => {
     expect(() => linkPackage(createMemoryFileSystem(), name, { "index.d.ts": "" })).toThrow(DartBindgenError);
   });

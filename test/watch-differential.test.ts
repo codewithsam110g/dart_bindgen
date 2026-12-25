@@ -1067,8 +1067,10 @@ declare namespace AppDep {
     name: string;
     /** Files or directories created or replaced before the rebuild, root-relative. */
     write?: Record<string, string>;
-    /** Files or directories deleted before the rebuild, root-relative. */
+    /** Files or directories deleted before the rebuild, root-relative; a link is removed, not its target. */
     remove?: string[];
+    /** Symbolic links made before the rebuild (after `remove`): link to target, both root-relative. */
+    link?: Record<string, string>;
     /** The changed paths a watcher would report, root-relative. */
     changed: string[];
     /** The inputs a cold build of the same disk state is given; defaults to the scenario's. */
@@ -1100,6 +1102,7 @@ declare namespace AppDep {
         writeFileSync(join(root, name), content);
       }
       for (const name of step.remove ?? []) rmSync(join(root, name), { recursive: true, force: true });
+      for (const [name, target] of Object.entries(step.link ?? {})) symlinkSync(join(root, target), join(root, name));
       const build = await session.build(step.changed.map((name) => join(root, name)));
       const coldFiles = (step.inputs ?? inputs).map((name) => join(root, name));
       await expectEquivalent(build, coldFiles, outDir, `${label}: ${step.name}`, undefined, undefined, true);
@@ -1409,6 +1412,210 @@ declare namespace AppDep {
         { name: "the imported alias changes", write: { "alias.d.ts": "export type Text = number;\n" }, changed: ["alias.d.ts"] },
         { name: "both are back", write: { "own.d.ts": `type Text = string;\n${box}`, "alias.d.ts": "export type Text = string;\n" }, changed: ["own.d.ts", "alias.d.ts"] },
       ],
+    );
+  }, timeout(60_000));
+
+  /**
+   * D-53 in watch mode: a type taken from an initializer (or `typeof`, or a
+   * computed enum value) is the checker's answer about *other* declarations,
+   * so it can move while the statement's own text does not. One edit per way
+   * of reading, each with a chain where there is one.
+   */
+  const READS: { name: string; reader: string; says: [before: string, after: string] }[] = [
+    { name: "a property", reader: "export declare class Box { readonly x = V; }", says: ["num get x", "String get x"] },
+    { name: "a variable", reader: "export declare const x = V;", says: ["num get x", "String get x"] },
+    { name: "a chain of variables", reader: "export declare const w = V;\nexport declare const y = w;\nexport declare const x = y;", says: ["num get x", "String get x"] },
+    { name: "a parameter", reader: "export declare function f(x = V): void;", says: ["num? x", "String? x"] },
+    { name: "a constructor parameter", reader: "export declare class Box { constructor(x = V); }", says: ["num? x", "String? x"] },
+    { name: "an enum member", reader: "export declare enum E { A = V }\nexport declare const x = E.A;", says: ["static num get A", "static String get A"] },
+    { name: "typeof", reader: "export declare const x: typeof V;", says: ["num get x", "String get x"] },
+  ];
+  test.each(READS)("the type read by $name follows the value in the same file (D-53)", async ({ name, reader, says }) => {
+    await runLeaveJoin(
+      `same-file ${name}`,
+      { "a.d.ts": `export declare const V = 1;\n${reader}\n` },
+      ["a.d.ts"],
+      [
+        {
+          name: "the value becomes a string",
+          write: { "a.d.ts": `export declare const V = "hello";\n${reader}\n` },
+          changed: ["a.d.ts"],
+          check: (dart) => expect(dart).toContain(says[1]),
+        },
+        {
+          name: "and a number again",
+          write: { "a.d.ts": `export declare const V = 1;\n${reader}\n` },
+          changed: ["a.d.ts"],
+          check: (dart) => expect(dart).toContain(says[0]),
+        },
+      ],
+    );
+  }, timeout(60_000));
+
+  /** What a value's type can hang on besides another value: each of these statements is not value-like. */
+  const SOURCES: { name: string; source: (type: string) => string; reader: string }[] = [
+    { name: "a function's return type", source: (t) => `export declare function g(): ${t};`, reader: "export declare const x = g();" },
+    { name: "an interface's member", source: (t) => `export interface I { p: ${t} }\nexport declare const i: I;`, reader: "export declare const x = i.p;" },
+    { name: "a type alias", source: (t) => `export type T = ${t};\nexport declare const i: T;`, reader: "export declare const x = i;" },
+  ];
+  test.each(SOURCES)("an initializer's type follows $name (D-53)", async ({ name, source, reader }) => {
+    await runLeaveJoin(
+      `source ${name}`,
+      { "a.d.ts": `${source("number")}\n${reader}\n` },
+      ["a.d.ts"],
+      [
+        {
+          name: "the type becomes string",
+          write: { "a.d.ts": `${source("string")}\n${reader}\n` },
+          changed: ["a.d.ts"],
+          check: (dart) => expect(dart).toContain("String get x"),
+        },
+      ],
+    );
+  }, timeout(60_000));
+
+  test("an intersection the checker reduces to never follows the alias it names", async () => {
+    const source = (a: string) => `export type A = ${a};\nexport declare function f(x: A & number): void;\n`;
+    await runLeaveJoin("intersection", { "a.d.ts": source("string") }, ["a.d.ts"], [
+      { name: "the intersection can now be inhabited", write: { "a.d.ts": source("number") }, changed: ["a.d.ts"] },
+      { name: "and is never again", write: { "a.d.ts": source("string") }, changed: ["a.d.ts"] },
+    ]);
+  }, timeout(60_000));
+
+  test("an import that changes its source rebinds the statements that use the name", async () => {
+    const source = (from: string) => `import { T } from "./${from}";\nexport declare function f(x: T): void;\n`;
+    await runLeaveJoin(
+      "import-retarget",
+      {
+        "a.d.ts": source("b"),
+        "b.d.ts": "export interface T { b: string }\n",
+        "c.d.ts": "export interface T { c: string }\n",
+      },
+      ["a.d.ts", "b.d.ts", "c.d.ts"],
+      [{ name: "T now comes from c", write: { "a.d.ts": source("c") }, changed: ["a.d.ts"] }],
+    );
+  }, timeout(60_000));
+
+  /** Across files the value's file need not change anything an importer names (D-16, D-53). */
+  test("an initializer's type follows a class member two imports away", async () => {
+    const leaf = (type: string) => `export declare class K { p: ${type}; }\n`;
+    await runLeaveJoin(
+      "two-hop",
+      {
+        "c.d.ts": leaf("number"),
+        "b.d.ts": `import { K } from "./c";\nexport declare const k: K;\n`,
+        "a.d.ts": `import { k } from "./b";\nexport declare const x = k.p;\n`,
+      },
+      ["a.d.ts", "b.d.ts", "c.d.ts"],
+      [
+        {
+          name: "the member becomes a string",
+          write: { "c.d.ts": leaf("string") },
+          changed: ["c.d.ts"],
+          check: (dart) => expect(dart).toContain("String get x"),
+        },
+      ],
+    );
+  }, timeout(60_000));
+
+  test("an initializer's type follows a module augmentation it does not import", async () => {
+    const augmentation = (type: string) =>
+      `import "./b";\ndeclare module "./b" {\n  interface I { p: ${type} }\n}\n`;
+    await runLeaveJoin(
+      "augmentation",
+      {
+        "b.d.ts": "export interface I { q: boolean }\nexport declare const i: I;\n",
+        "aug.d.ts": augmentation("number"),
+        "a.d.ts": `import { i } from "./b";\nexport declare const x = i.p;\n`,
+      },
+      ["a.d.ts", "aug.d.ts", "b.d.ts"],
+      [
+        {
+          name: "the augmented member becomes a string",
+          write: { "aug.d.ts": augmentation("string") },
+          changed: ["aug.d.ts"],
+          check: (dart) => expect(dart).toContain("String get x"),
+        },
+      ],
+    );
+  }, timeout(60_000));
+
+  test("an importer edited in the same batch as the value it reads is not replayed", async () => {
+    const value = (v: string) => `export declare const V = ${v};\n`;
+    const reader = (extra: string) => `import { V } from "./b";\nexport declare const x = V;\nexport declare const y: typeof V;\n${extra}`;
+    await runLeaveJoin(
+      "same-batch",
+      { "a.d.ts": reader(""), "b.d.ts": value("1") },
+      ["a.d.ts", "b.d.ts"],
+      [
+        {
+          name: "both files saved at once",
+          write: { "a.d.ts": reader("export declare function z(): void;\n"), "b.d.ts": value('"s"') },
+          changed: ["a.d.ts", "b.d.ts"],
+          check: (dart) => expect(dart).toContain("String get x"),
+        },
+      ],
+    );
+  }, timeout(60_000));
+
+  /**
+   * A dependency reached through a symbolic link, as pnpm and linked
+   * workspaces install one: removing, repointing or adding the link changes no
+   * file the session holds, and a watcher names the link, a path under it, or
+   * nothing that exists.
+   */
+  const LINKED = {
+    "store/one/index.d.ts": "export interface Dep { one: number; }\n",
+    "store/two/index.d.ts": "export interface Dep { two: string; }\n",
+    "proj/main.d.ts": `import { Dep } from "pkg";\nexport declare const d: Dep;\n`,
+  };
+  const linkPackageOne = (root: string) => {
+    mkdirSync(join(root, "proj/node_modules"), { recursive: true });
+    mkdirSync(join(root, "store/one"), { recursive: true });
+    symlinkSync(join(root, "store/one"), join(root, "proj/node_modules/pkg"));
+  };
+  const unlinked = (dart: string, build: WatchBuild) => {
+    expect(dart).not.toContain("get one");
+    expect(build.analysis.resolution.unresolved.map((issue) => issue.specifier)).toEqual(["pkg"]);
+    expect(build.files.size).toBe(1);
+  };
+  test.skipIf(symlinkReason !== undefined).each([
+    ["a file under it", ["proj/node_modules/pkg/index.d.ts"]],
+    ["the link itself", ["proj/node_modules/pkg"]],
+    ["nothing of it", ["proj/main.d.ts"]],
+  ])("a linked package removed, reported as %s, leaves as in a cold build", async (name, changed) => {
+    await runLeaveJoin(
+      `unlink ${name}`,
+      LINKED,
+      ["proj/main.d.ts"],
+      [
+        { name: "the link is removed", remove: ["proj/node_modules/pkg"], changed, check: unlinked },
+        {
+          name: "and made again",
+          link: { "proj/node_modules/pkg": "store/one" },
+          changed: ["proj/node_modules/pkg"],
+          check: (dart) => expect(dart).toContain("get one"),
+        },
+      ],
+      linkPackageOne,
+    );
+  }, timeout(60_000));
+
+  test.skipIf(symlinkReason !== undefined)("a linked package pointed at another folder is read from there", async () => {
+    await runLeaveJoin(
+      "repoint",
+      LINKED,
+      ["proj/main.d.ts"],
+      [
+        {
+          name: "the link now leads to the second package",
+          remove: ["proj/node_modules/pkg"],
+          link: { "proj/node_modules/pkg": "store/two" },
+          changed: ["proj/node_modules/pkg"],
+          check: (dart) => expect(dart).toContain("get two"),
+        },
+      ],
+      linkPackageOne,
     );
   }, timeout(60_000));
 

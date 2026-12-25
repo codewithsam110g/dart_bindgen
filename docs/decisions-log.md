@@ -137,7 +137,7 @@ D-05–D-15 is in [history/plan-s0-s6.md](history/plan-s0-s6.md).
 - **Ref:** [architecture.md](architecture.md) "Purpose"
 
 ### D-16: Watch output equals a cold build
-- **Status:** Accepted
+- **Status:** Refined by D-64
 - **Scope:** global
 - **Date:** 2026-11-05
 - **Decision:** **Watch mode output equals a cold build, byte for byte.** When unsure, invalidate more. Every new invalidation shortcut needs a differential edit in `test/watch-differential.test.ts`; heritage and structural-shape changes re-render everything.
@@ -533,4 +533,12 @@ D-05–D-15 is in [history/plan-s0-s6.md](history/plan-s0-s6.md).
 - **Why:** the rules looked one level up and at the declarations, so a third level, a second bound or an earlier rename gave Dart the compiler rejects (RC2-010, RC2-012). The new rule changes one file of the 26 real packages and none of the gate corpora.
 - **Supersedes:** D-61. It compared an override with the nearest overridden method's declaration, which is right only when that method kept its own bounds.
 - **Ref:** [HG-10](hardening/milestones/HG-10.md), `genericsRoot` and `matchBounds` in `src/engine/emitter/packagejs/declarations.ts`
+
+### D-64: What a watch session never reuses
+- **Status:** Accepted
+- **Scope:** area: pipeline
+- **Date:** 2026-12-25
+- **Decision:** **Refines D-16.** A statement whose types come from the TypeScript checker (`typeof`, an intersection, a type taken from an initializer (D-53), a computed enum value) is never replayed from the cache, and a file that holds one is regenerated when anything it imports changes, directly or not. The statement cache of a file is used only when that file is the single one edited and no import can resolve elsewhere. When a symlink the session read through is removed or points somewhere else, or a changed path is a directory, the session starts over with a cold build.
+- **Why:** the cache guessed from names in the text which values a type depends on, and missed initializers, chains, imports and augmentations (RC2-009); a removed link changes no file the session holds (RC2-008). Cost, measured with `pnpm bench`: editing a file most of three.js imports rebuilds 42 files instead of 1. Turned down: following the checker's dependencies exactly (it does not report them), and re-reading only the importers of a removed link (it crashed inside ts-morph).
+- **Ref:** [HG-11](hardening/milestones/HG-11.md), `src/watch.ts`, `statementReadsChecker` in `src/engine/phase/symbolGeneration.ts`
 

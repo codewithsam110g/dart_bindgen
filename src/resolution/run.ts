@@ -189,6 +189,8 @@ export class ResolutionRun {
    */
   public invalidateResolutions(): void {
     this.resolutionHost?.invalidate();
+    // A path that did not exist may now be, or pass through, a link.
+    this.canonicalCache.clear();
   }
 
   /**

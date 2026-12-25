@@ -9,7 +9,7 @@ import { toCorePath } from "../../src/api/node";
  * from `src/cli.ts`, following every static import, the only files from `src/`
  * it may reach are the two public entries and its own CLI-only modules; the
  * pipeline is reachable only through them. Watch mode (`-w`) keeps its
- * internal path, behind one dynamic import, until the 1.3.0 session API.
+ * internal path, behind one dynamic import, until the 2.1.0 session API.
  */
 
 const ENTRIES = ["src/api/index.ts", "src/api/node.ts"];

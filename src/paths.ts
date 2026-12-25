@@ -27,16 +27,20 @@ export function isAbsolute(path: string): boolean {
   return rootLength(path) > 0;
 }
 
-/** The root of an absolute path (`/`, `C:/`, `//server/share/`), `""` for a relative one. */
+/**
+ * The root of an absolute path (`/`, `C:/`, `//server/share/`), `""` for a
+ * relative one. It ends in `/`, also for a share written without one.
+ */
 export function rootOf(path: string): string {
-  return path.slice(0, rootLength(path));
+  const root = path.slice(0, rootLength(path));
+  return root === "" || root.endsWith("/") ? root : `${root}/`;
 }
 
 /** Collapses `.`, `..` and repeated separators; keeps the root and a relative path relative. */
 export function normalize(path: string): string {
   if (path === "") return ".";
   const rootLen = rootLength(path);
-  const root = path.slice(0, rootLen);
+  const root = rootOf(path);
   const out: string[] = [];
   for (const segment of path.slice(rootLen).split("/")) {
     if (segment === "" || segment === ".") continue;
@@ -58,7 +62,7 @@ export function join(...parts: string[]): string {
   // `/` + `/x` must not read as a `//` share root.
   const rootLen = rootLength(present[0]);
   const rest = [present[0].slice(rootLen), ...present.slice(1)].join("/");
-  return normalize(present[0].slice(0, rootLen) + rest.replace(/^\/+/, ""));
+  return normalize(rootOf(present[0]) + rest.replace(/^\/+/, ""));
 }
 
 /**

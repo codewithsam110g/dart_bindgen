@@ -67,6 +67,11 @@ All notable changes to this project will be documented in this file.
   (D-62): every overload under its real name, the type beside a value, and a
   class's extension and statics. An explicit re-export wins over `export *`
   under each of those names.
+- Watch output equals a cold build after an edit that changes a type taken from
+  another value, in the same file or through imports, and after a linked package
+  is removed or points somewhere else (D-64).
+- Members written with `null`, `undefined`, a `bigint` or an optional value get
+  their type instead of a placeholder.
 - `package:js`: generic overrides, renamed members and class cycles compile at
   any depth of a class hierarchy (D-63), a nullable or defaulted type argument
   is checked against its bound, and a library that re-exports a declaration
