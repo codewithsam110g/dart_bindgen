@@ -1,7 +1,7 @@
 # Findings register
 
 Every finding of the two v1 release audits ([01-closing](audits/01-closing-17e8aa9/README.md), [02-release](audits/02-release-17e8aa9/README.md)) at baseline `17e8aa9` (plus VFY-NNN from the verification and PLN-NNN found by the planner), the release-level independent audit ([03-release](audits/03-release-62f9beb/README.md)) at `62f9beb` (`REL-001`–`REL-015`),
-the `2.0.0` release audit ([04-release](audits/04-release-7f6e6e8/README.md)) at `7f6e6e8` (`RC2-001`–`RC2-024`),
+the `2.0.0` release audit ([04-release](audits/04-release-7f6e6e8/README.md)) at `7f6e6e8` (`RC2-001`–`RC2-024`), its closing audit ([05-closing](audits/05-closing-01ceeb2/README.md)) at `01ceeb2` (`CL5-001`–`CL5-010`),
 plus the open pre-D3 finding `T-11` from the [stage register](stage-register/FINDINGS.md), with planner triage. The brief or fix round that resolves a finding updates its row at merge; closing audits check
 each row.
 
@@ -133,5 +133,15 @@ each row.
 | `RC2-024` | Dead exported functions left behind in src/ (reportGenerationFailures, runSemanticPass) | low | Agree | T | — | HG-11 | Fixed (HG-11) |
 | `VFY-003` | `package:js` output names an exported overloaded `_fn` as `_fn_1`, which Dart makes library-private, so no program can call it (since `1.0.0`) | medium | Agree | M | HD-30 | HG-9 | Fixed (HG-9) |
 | `VFY-004` | On Linux with Node 22, `-w` does not rebuild when a linked package is removed or put back: Node's own recursive watch does not report links there (Node 24 does). Found by CI on the HG-11 merge; the links' directories are now watched as well | medium | Agree | R | D-16, D-64 | HG-11 | Fixed (HG-11, follow-up) |
+| `CL5-001` | A renamed or overloaded export gets a made-up Dart name (`listen_click`, `g_1`) that hides another export of that name reached through `export *`; a same-file alias of that name is dropped | medium | Qualified | M | D-57, D-62, D-65 | HG-12 | Open |
+| `CL5-002` | A barrel that re-exports an overloaded `fn` beside a constant `fn_1` loses the constant and binds `fn_1` to `fn` | medium | Agree | M | D-62, D-65 | HG-12 | Open |
+| `CL5-003` | `dart:js_interop`: `toString()` and a member named `JS$toString` from two supertypes do not compile on the subtype | medium→low | Qualified | A | D-50 | HG-12 | Open |
+| `CL5-004` | Class and interface merge: a valid merge splits on an alias of `T \| undefined` or a `"null"` literal; `T[]` and `ReadonlyArray<T>` merge although TypeScript refuses | medium→low | Qualified | A | D-60 | HG-12 | Open |
+| `CL5-005` | `-w` misses the removal of a linked or plain folder outside `node_modules` when the project is opened through a symlink, and of a relatively imported linked folder on Linux with Node 22 | medium | Qualified | R | D-16, D-64 | HG-12 | Open |
+| `CL5-006` | `package:js`: a compatible `implements` is dropped below a renamed member, and a renamed accessor pair is reported twice | low | Qualified | A | D-49, D-63 | HG-12 | Open |
+| `CL5-007` | `export default NS` of a plain namespace writes an empty library | low | Agree | M | D-59, D-62 | HG-12 | Open |
+| `CL5-008` | An explicit export does not hide the star's export of that name when the two files spell its overloads differently (`on_click`, `on_1`) | low | Qualified | M | D-59, D-62, D-65 | HG-12 | Open |
+| `CL5-009` | Windows log lines: `/>` becomes `\>`, quoted paths and folders with spaces are not shown natively | low | Agree | M | D-40 | HG-12 | Open |
+| `CL5-010` | Outdated lines in the internal docs after HG-9 to HG-11 | low | Agree | D | HD-30 | HG-12 | Open |
 
-**Counts:** 114 rows: the 26 of audit 04 and its fix round (`RC2-001`–`RC2-024`, `VFY-003`, `VFY-004`: 4 high, 14 medium, 8 low as verified; all fixed by HG-9 to HG-11) and the 88 before it = 48 prior distinct defects (3 high, 26 medium, 19 low) + 8 duplicates + `T-11` + 2 VFY + 14 PLN + 15 audit-03 `REL-001`–`REL-015` (1 critical, 7 high, 5 medium, 2 low). Open: 0 · Fixed: 77 (65 prior through `PLN-014`; audit-03 fix round: `REL-001`–`REL-009`, `REL-012`, `REL-014`, `REL-015`) · Deferred: 3 (`REL-010`, `REL-011`, `REL-013`) · Duplicate: 8 (`CA-10` and seven `DAR`); each duplicate closes with its twin. (Until HG-4 the prior count said 31 Open where 32 rows were Open; corrected 2026-11-23.)
+**Counts:** 124 rows: the 10 of audit 05 (`CL5-001`–`CL5-010`: 3 medium, 7 low as verified; in HG-12), the 26 of audit 04 and its fix round (`RC2-001`–`RC2-024`, `VFY-003`, `VFY-004`: 4 high, 14 medium, 8 low as verified; all fixed by HG-9 to HG-11) and the 88 before it = 48 prior distinct defects (3 high, 26 medium, 19 low) + 8 duplicates + `T-11` + 2 VFY + 14 PLN + 15 audit-03 `REL-001`–`REL-015` (1 critical, 7 high, 5 medium, 2 low). Open: 10 (`CL5`) · Fixed: 103 (the 26 of audit 04 and 77 before it: 65 prior through `PLN-014`; audit-03 fix round: `REL-001`–`REL-009`, `REL-012`, `REL-014`, `REL-015`) · Deferred: 3 (`REL-010`, `REL-011`, `REL-013`) · Duplicate: 8 (`CA-10` and seven `DAR`); each duplicate closes with its twin. (Until HG-4 the prior count said 31 Open where 32 rows were Open; corrected 2026-11-23.)

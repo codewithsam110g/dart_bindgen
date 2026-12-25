@@ -11,6 +11,7 @@ folder outside the history. Findings an audit raises go into the [findings regis
 | 02 | [`02-release-17e8aa9`](02-release-17e8aa9/README.md) | `17e8aa9` | 2026-11 | Independent release audit, `DAR-001`–`DAR-023`; the combined verified master report covers both | Imported 2026-11-05: 16 agree, 7 duplicates of CA findings — [verification](02-release-17e8aa9/verification.md) |
 | 03 | [`03-release-62f9beb`](03-release-62f9beb/README.md) | `62f9beb` | 2026-12 | Combined closing audit (`HG-6`–`HG-8` + `PLN-014` on `1.0.0`) & adversarial release audit (`1.1.0` `js_interop` + perf pass), `REL-001`–`REL-015` | Imported 2026-12-13: 15 agree; 12 fixed in 1 bounded fix round, 3 deferred (`REL-010`, `REL-011`, `REL-013`) — [summary](03-release-62f9beb/summary.md) |
 | 04 | [`04-release-7f6e6e8`](04-release-7f6e6e8/README.md) | `7f6e6e8` | 2026-12 | Release audit of the `2.0.0` candidate, `RC2-001`–`RC2-024` | Imported 2026-12-25: 14 agree, 10 qualified, `VFY-003` added; all in the fix set (HG-9 to HG-11) — [summary](04-release-7f6e6e8/summary.md) |
+| 05 | [`05-closing-01ceeb2`](05-closing-01ceeb2/README.md) | `01ceeb2` | 2026-12 | Closing audit of HG-9 to HG-11, `CL5-001`–`CL5-010` | Imported 2026-12-25: 4 agree, 6 qualified, 0 high; all in the fix set (HG-12) — [summary](05-closing-01ceeb2/summary.md) |
 
 ## Each audit folder
 

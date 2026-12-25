@@ -478,7 +478,7 @@ D-05–D-15 is in [history/plan-s0-s6.md](history/plan-s0-s6.md).
 - **Ref:** D-47, D-52, [milestones/BND-1.md](milestones/BND-1.md)
 
 ### D-57: `dart:js_interop` overloads are named after their distinguishing literal (RS-32)
-- **Status:** Accepted
+- **Status:** Refined by D-65
 - **Scope:** area: v2
 - **Date:** 2026-12-20
 - **Decision:** In `dart:js_interop` output, an overload group (one owner, one JavaScript name: a top-level function, an instance or a static method group) whose first distinguishing parameter position holds a single string-literal type in two or more overloads names each such overload `<name>_<key>`, where `<key>` is the literal as a lowerCamelCase Dart identifier (`"collisionStart"` → `on_collisionStart`, `"mouse-down"` → `mouseDown`, `"pointer:up"` → `pointerUp`). Type aliases resolve to their literal; a single literal made nullable (`null | "x"`) keys, a union of two or more literals does not. The JavaScript name bound is unchanged, and a subtype that redeclares or restates the group (D-50) gets the same names. Every other overload keeps today's numbered name, unchanged (`on_23` stays `on_23`), so numbered names agree between the two outputs and with `1.1.x`. A key that is empty, not an identifier after conversion, a reserved word, or equal to another name of the type (another literal's key, in which case every overload involved falls back; another member; an inherited or restated member under another JavaScript key) falls back to the numbered name. Constructors' factories and call signatures are not keyed (they do not use the numbered scheme). The semantic layer stores each overload's name base (`overloadBase`, D-11 forbids splitting an identifier) and the backend derives the keyed name. `package:js` output keeps the numbered names byte for byte (D-44, D-48 rule 11).
@@ -494,7 +494,7 @@ D-05–D-15 is in [history/plan-s0-s6.md](history/plan-s0-s6.md).
 - **Ref:** I-16, [milestones/EXP.md](milestones/EXP.md), `src/engine/emitter/packagejs/routes.ts`, `def_files/synthetic/exports/exp/`
 
 ### D-59: Exports resolve the way the checker resolves them
-- **Status:** Accepted
+- **Status:** Refined by D-65
 - **Scope:** area: emitter
 - **Date:** 2026-12-20
 - **Decision:** **Refines HD-17 and HD-18.** (1) A name an explicit `export { … }` list re-exports is exported from the declaration that list names, over any `export *` it disagrees with; the Dart `hide` lists follow the export graph (I-17). (2) A public-name alias whose declaration has no runtime route binds the name its export list gives, not the declaration's local name (I-17: chart.js's `Chart._default` became `Chart.Interaction`; the same rule changed one ol and two three.js libraries). (3) A barrel whose only export is `export default X` or `export = X` of a rendered declaration is written and re-exports it under the declaration's Dart name (I-18). (4) `export = X` and `export default X` resolve `X` through the module's own bindings and then the globally visible declarations, as the checker does; export lists keep no global fallback (TypeScript's TS2661) (I-19).
@@ -518,7 +518,7 @@ D-05–D-15 is in [history/plan-s0-s6.md](history/plan-s0-s6.md).
 - **Ref:** I-20, D-48, D-49, `src/engine/emitter/packagejs/declarations.ts` (`overrideBounds`)
 
 ### D-62: A library exports a declaration with everything written for it, under the names its library uses
-- **Status:** Accepted
+- **Status:** Refined by D-65
 - **Scope:** area: emitter
 - **Date:** 2026-12-25
 - **Decision:** **Refines D-59 and HD-18.** Every `show` and `hide` list is written from the public names the declaring library really wrote for a declaration: every overload, the type beside a value, a class's extension, and statics bound beside it. A renamed class brings the original's extension and statics, because a `typedef` cannot carry them. A literal overload keeps its key under a new name (`export { on as listen }` gives `listen_click`). The overloads of a re-exported `_fn` have the declaring library's names (`$fn_1` in `dart:js_interop` output, `JS$_fn_1` in `package:js` output, HD-30); a renamed export (`fn as _x`) is `JS$_x_1`. This adds names to barrels whose output compiled with `1.1.1`; none was removed from the 26 real packages (138 added). It overrides D-48 rule 11 for those files, which the parity allow-list names.
@@ -542,3 +542,10 @@ D-05–D-15 is in [history/plan-s0-s6.md](history/plan-s0-s6.md).
 - **Why:** the cache guessed from names in the text which values a type depends on, and missed initializers, chains, imports and augmentations (RC2-009); a removed link changes no file the session holds (RC2-008). Cost, measured with `pnpm bench`: editing a file most of three.js imports rebuilds 42 files instead of 1. Turned down: following the checker's dependencies exactly (it does not report them), and re-reading only the importers of a removed link (it crashed inside ts-morph).
 - **Ref:** [HG-11](hardening/milestones/HG-11.md), `src/watch.ts`, `statementReadsChecker` in `src/engine/phase/symbolGeneration.ts`
 
+### D-65: A made-up name gives way to an exported one
+- **Status:** Accepted
+- **Scope:** area: emitter
+- **Date:** 2026-12-25
+- **Decision:** **Refines D-57, D-59 and D-62.** Some Dart names are made up, because TypeScript has one name where Dart needs several: a numbered overload (`g_1`), a literal-keyed one (`listen_click`), either of them under an export's new name. (1) A made-up name never takes a name the library exports in TypeScript, whether it declares it, lists it or gets it through `export *`. A literal key that clashes falls back to its number, and a number that clashes gets the next free suffix, as it does inside one file. (2) A declaration that is re-exported without a new name keeps the names its own library wrote (`fn_1_2`), whatever they are. (3) An explicit export of a name hides everything a star brings for that TypeScript name, however the other library spells its overloads. Both outputs. It overrides D-48 rule 11 for a library where 1.1.1 hid an exported name behind a made-up one; none of the 26 real packages has such a library.
+- **Why:** the export lists compared Dart spellings, so a real export disappeared without a diagnostic, or a name was bound to another function (CL5-001, CL5-002, CL5-008). Turned down: a diagnostic in place of the name (the export would still be missing), and settling this after `2.0.0` (it would rename public bindings).
+- **Ref:** [HG-12](hardening/milestones/HG-12.md), [audit 05](hardening/audits/05-closing-01ceeb2/README.md)
