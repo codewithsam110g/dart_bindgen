@@ -225,3 +225,12 @@ implements the decision and may not reopen it without a superseding HD.
 - **Decision:** **Refines HD-10 (and D-22): `src/engine/emitter/packagejs/browserTypes.ts` stays a hand-maintained table validated against the installed Dart SDK by `tools/browserTypes.ts`** (`pnpm browser-types` and `pnpm test:dart`), agreed 2026-12-13. Reconstructing js_facade_gen's original table generator is not required; every SDK bump validates the table and removes or updates invalid entries (as HG-8 did for the five removed `dart:web_sql` entries, `PLN-013`).
 - **Supersedes:** HD-10 (refines it; the reason is in the Decision line above)
 - **Ref:** D-22, HD-08, HD-10, HG-8
+
+### HD-30: Exported names with a leading underscore keep the names 1.1.x gives them
+- **Status:** Accepted
+- **Scope:** area: names
+- **Date:** 2026-12-25
+- **Decision:** **Corrects D-34's sentence about leading underscores.** An exported top-level `_name` is emitted as `JS$_name` in both outputs, as every version since `1.0.0` does. In `dart:js_interop` output the overloads of an exported `_fn` are `$fn_1`, `$fn_2` (or `$fn_<key>`, D-57), also as shipped. In `package:js` output they were `_fn_1`, `_fn_2`, which Dart makes private to the library; they become `JS$_fn_1`, `JS$_fn_2`, a deliberate change to output nobody could call (D-48 rule 11, `VFY-003`). README and the docs describe these names.
+- **Why:** D-34 and the README said `$name` for every such export, but no version did that for a name without overloads. Keeping the shipped names breaks nobody. Turned down: renaming all of them to `$name` in `2.0.0` (more churn for no gain); renaming the overloaded ones to match (breaks 1.1.x users of `dart:js_interop` output).
+- **Ref:** RC2-020, VFY-003, D-34, D-57
+
