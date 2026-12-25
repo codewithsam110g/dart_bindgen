@@ -1,0 +1,657 @@
+{
+  "comment": "Files that differ from dart_bindgen@1.1.1, per target, with the decision that changed them (package:js: PJS-5, D-48; js_interop: I-08, D-50; OVL (RS-32), where a literal-keyed overload is named after its literal; I-04, where a declaration written with an initializer instead of a type annotation keeps the checker's type; EXP (I-16 to I-19), where defaults bind what the runtime has, an explicit re-export is not hidden by the stars it disagrees with, a barrel whose only export is a default is written, and `export =` of a global declaration resolves; and I-20, where an interface merged with a class of one name is one Dart type, the i20 set being new with that change). HG-10 (RC2-010 to RC2-012, RC2-015, RC2-016): the hg10 sets are new with that brief. HG-9 (RC2-001 to RC2-007, RC2-018, VFY-003): the hg9 set is new with that brief, and each of its files is a shape 1.1.1 got wrong. HG-12 (CL5-001 to CL5-004, CL5-006 to CL5-008): the hg12 set is new with that brief, each listed file a shape 1.1.1 got wrong. I-25 (D-67): the i25 set is new with that brief; in the three and names sets a private or made-up name gives way to an exported one, or says that it is private. Read by test/api/parity.test.ts. Only output that did not compile with 1.1.1 may be listed for a PJS change (D-48 rule 11); an I-04 file is listed even where 1.1.1's output compiled, because D-48 rule 11 yields to D-10 there (I-04 brief, recorded by the planner at the merge). Every other file of every corpus, the conformance cases and the CLI lines equal 1.1.1's byte for byte.",
+  "package:js": [
+    {
+      "set": "pjs",
+      "path": "covariant.dart",
+      "cause": "D-48 rule 3: no `covariant` on a member of the class's extension"
+    },
+    {
+      "set": "pjs",
+      "path": "kinds.dart",
+      "cause": "D-48 rule 1: a supertype that brings the other member kind is left out, the extends-class clash is renamed, the override chain compares like kinds (I-05)"
+    },
+    {
+      "set": "pjs",
+      "path": "heritage.dart",
+      "cause": "D-48 rule 2: supertypes that reach the type, a second set of type arguments, the extended class implemented, and Array heritage that clashes with List"
+    },
+    {
+      "set": "pjs",
+      "path": "overrides.dart",
+      "cause": "D-48 rule 4: an override accepts every position of the overridden emitted forms"
+    },
+    {
+      "set": "pjs",
+      "path": "shapes.dart",
+      "cause": "D-48 rule 5: structural-conformance edges keep `covariant`; an edge a superclass cannot carry is left out"
+    },
+    {
+      "set": "pjs",
+      "path": "bounds.dart",
+      "cause": "D-48 rule 6: alias heritage resolved, a type argument widened to its bound, an enum bound a comment, raw clauses checked against bounds"
+    },
+    {
+      "set": "pjs",
+      "path": "required.dart",
+      "cause": "D-48 rule 9: members a supertype requires restated, partner setters, supertypes whose members Dart cannot unify; I-04 (D-10): the initialized member keeps the checker's type, so its getter restatement is gone"
+    },
+    {
+      "set": "pjs",
+      "path": "names.dart",
+      "cause": "D-48 rule 10: a member named dynamic is JS$dynamic"
+    },
+    {
+      "set": "pjs_calls",
+      "path": "calls.dart",
+      "cause": "D-48 rule 9: two supertypes with call signatures Dart cannot unify"
+    },
+    {
+      "set": "pjs_prefixes",
+      "path": "main.dart",
+      "cause": "D-48 rule 7: import prefixes avoid built-in identifiers and names declared where they are used"
+    },
+    {
+      "set": "pjs_leak",
+      "path": "b.dart",
+      "cause": "D-48 rule 8: a minted typedef another library borrows is imported from the library that wrote it"
+    },
+    {
+      "set": "pjs_runtime",
+      "path": "probe.dart",
+      "cause": "D-48 rules 1, 9 and 10: the shapes of the runtime probe"
+    },
+    {
+      "set": "cli_a_js_root",
+      "path": "constants.dart",
+      "cause": "I-04 (D-10): three's two `declare const` initializers keep the checker's type, and the case's input reaches them"
+    },
+    {
+      "set": "three",
+      "path": "constants.dart",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "three",
+      "path": "extras/curves/ArcCurve.dart",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "three",
+      "path": "extras/curves/CatmullRomCurve3.dart",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "three",
+      "path": "extras/curves/CubicBezierCurve.dart",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "three",
+      "path": "extras/curves/CubicBezierCurve3.dart",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "three",
+      "path": "extras/curves/EllipseCurve.dart",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "three",
+      "path": "extras/curves/LineCurve.dart",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "three",
+      "path": "extras/curves/LineCurve3.dart",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "three",
+      "path": "extras/curves/QuadraticBezierCurve.dart",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "three",
+      "path": "extras/curves/QuadraticBezierCurve3.dart",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "three",
+      "path": "extras/curves/SplineCurve.dart",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "i04",
+      "path": "probe.dart",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "conformance",
+      "path": "1.9",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "conformance",
+      "path": "1.9#2",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "conformance",
+      "path": "6.2",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "conformance",
+      "path": "12.1",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "ovl",
+      "path": "overloads.dart",
+      "cause": "D-48 rule 3 (pre-existing 2.0.0 behaviour, not OVL): 1.1.1's output for this fixture emits `covariant` parameters on the subclass's extension members, which Dart rejects as a syntactic error (INVALID_USE_OF_COVARIANT_IN_EXTENSION, verified under 3.13); the current output without `covariant` compiles. OVL changes no `package:js` output"
+    },
+    {
+      "set": "three",
+      "path": "nodes/Nodes.dart",
+      "cause": "EXP (I-17): a routeless public-name alias binds the name its export list gives, not the declaration's local name (THREE.ModelNode, not THREE.Object3DNode); RC2-002: a re-exported interface brings its extension"
+    },
+    {
+      "set": "three",
+      "path": "nodes/accessors/ModelNode.dart",
+      "cause": "EXP (I-18): `export default` of an imported name re-exports the declaration under its own Dart name; RC2-003: with its type beside its value"
+    },
+    {
+      "set": "exp_defaults",
+      "path": "import-default.dart",
+      "cause": "EXP (I-18): a barrel whose only export is `export default X` is written and re-exports X"
+    },
+    {
+      "set": "exp_stars",
+      "path": "stars-entry.dart",
+      "cause": "EXP (I-17): an explicit re-export is exported from the declaration its list names, not hidden by the stars"
+    },
+    {
+      "set": "exp_stars",
+      "path": "star-types-entry.dart",
+      "cause": "EXP (I-17): a type-only explicit re-export wins over the stars the same way"
+    },
+    {
+      "set": "exp_barrel",
+      "path": "barrel-index.dart",
+      "cause": "EXP (I-18): a barrel whose only export is `export default X` is written and re-exports X"
+    },
+    {
+      "set": "exp_barrel",
+      "path": "gref-index.dart",
+      "cause": "EXP (I-19): `export =` of a global declaration resolves; the entry library is written and re-exports it"
+    },
+    {
+      "set": "exp_barrel",
+      "path": "gref-merged-index.dart",
+      "cause": "EXP (I-19): `export =` of a merged global declaration resolves; the entry library is written and re-exports it"
+    },
+    {
+      "set": "exp_alias",
+      "path": "alias-entry.dart",
+      "cause": "EXP (I-17): an explicit re-export is exported from the declaration its list names, not hidden by the stars"
+    },
+    {
+      "set": "i20",
+      "path": "globals_a.dart",
+      "cause": "I-20: an interface merged with a class of one name is one Dart type; 1.1.1 wrote the halves apart (GlobalBox, GlobalBox_2)"
+    },
+    {
+      "set": "i20",
+      "path": "merge.dart",
+      "cause": "I-20: an interface merged with a class of one name is one Dart type; 1.1.1 wrote the halves apart (Box, Box_2, and Crate without the class half's value)"
+    },
+    {
+      "set": "hg9",
+      "path": "a.dart",
+      "cause": "VFY-003 (HD-30): the overloads of an exported `_fn` are `JS$_fn_1`; 1.1.1 wrote `_fn_1`, private to the library"
+    },
+    {
+      "set": "hg9",
+      "path": "b.dart",
+      "cause": "VFY-003 (HD-30)"
+    },
+    {
+      "set": "hg9",
+      "path": "default-dual.dart",
+      "cause": "RC2-003: a default export shows the type and the value; 1.1.1 wrote no library"
+    },
+    {
+      "set": "hg9",
+      "path": "default-overloads.dart",
+      "cause": "RC2-003: a default export shows every overload; 1.1.1 wrote no library"
+    },
+    {
+      "set": "hg9",
+      "path": "explicit-one-star.dart",
+      "cause": "RC2-004: an explicit re-export wins over the star under every Dart name it has"
+    },
+    {
+      "set": "hg9",
+      "path": "explicit.dart",
+      "cause": "RC2-004: an explicit re-export wins over the stars under every Dart name it has"
+    },
+    {
+      "set": "hg9",
+      "path": "merge.dart",
+      "cause": "RC2-007: halves TypeScript merges are one type; 1.1.1 wrote `_2` types"
+    },
+    {
+      "set": "hg9",
+      "path": "named.dart",
+      "cause": "RC2-002, VFY-003: the barrel shows every name the declaring library writes, a class's extension and statics included"
+    },
+    {
+      "set": "hg9",
+      "path": "renamed.dart",
+      "cause": "RC2-002: a renamed class brings its extension and statics"
+    },
+    {
+      "set": "hg9",
+      "path": "types.dart",
+      "cause": "RC2-005: a member named like the only name its class is exported under is renamed"
+    },
+    {
+      "set": "hg10",
+      "path": "overrides.dart",
+      "cause": "RC2-010 (HG-10): an override has the type parameters the overridden method has in the output, down the whole chain"
+    },
+    {
+      "set": "hg10",
+      "path": "arguments.dart",
+      "cause": "RC2-011 (HG-10): a nullable argument, a default and an argument's own arguments are checked against the bound"
+    },
+    {
+      "set": "hg10",
+      "path": "kinds.dart",
+      "cause": "RC2-012 (HG-10): a renamed member hides nothing from the classes below, and no rename lands on a name that exists"
+    },
+    {
+      "set": "hg10",
+      "path": "cycle.dart",
+      "cause": "RC2-015 (HG-10): the extends clauses of a class cycle are left out"
+    },
+    {
+      "set": "hg10_barrel",
+      "path": "a.dart",
+      "cause": "D-48 rule 6: a type argument widened to its bound (the fixture of RC2-016, whose diagnostics are not in the file)"
+    },
+    {
+      "set": "hg10_barrel",
+      "path": "index.dart",
+      "cause": "D-48 rule 6: a type argument widened to its bound (the fixture of RC2-016, whose diagnostics are not in the file)"
+    },
+    {
+      "set": "dates_shared",
+      "path": "c.dart",
+      "cause": "CL5-008 (HG-12, D-65): the class JSDate that b exports is not hidden by the generated support type of that name"
+    },
+    {
+      "set": "hg12",
+      "path": "a.dart",
+      "cause": "CL5-001 (HG-12, D-65): a made-up overload name gives way to an exported one, here to the constant fn_1 below the overloads and to b's h_1 beside them in two-stars"
+    },
+    {
+      "set": "hg12",
+      "path": "alias.dart",
+      "cause": "CL5-001 (HG-12, D-65): a made-up overload name gives way to an exported one, here to an alias of the same file"
+    },
+    {
+      "set": "hg12",
+      "path": "heritage.dart",
+      "cause": "CL5-006 (HG-12), D-49: a member of the other kind than the class above has is renamed, once, and an interface that fits the class body is kept"
+    },
+    {
+      "set": "hg12",
+      "path": "merge.dart",
+      "cause": "CL5-004 (HG-12): halves TypeScript merges are one type; 1.1.1 wrote `_2` types"
+    },
+    {
+      "set": "hg12",
+      "path": "ns-default.dart",
+      "cause": "CL5-007 (HG-12): the members of a namespace exported as default are re-exported; 1.1.1 wrote no library"
+    },
+    {
+      "set": "hg12",
+      "path": "ns-equals.dart",
+      "cause": "CL5-007 (HG-12): the members of a namespace exported with `export =` are re-exported; 1.1.1 wrote no library"
+    },
+    {
+      "set": "hg12",
+      "path": "over-star.dart",
+      "cause": "CL5-001 (HG-12, D-65): a made-up overload name gives way to an exported one the star brings; CL5-008: the listed name hides everything the star has for it"
+    },
+    {
+      "set": "hg12",
+      "path": "two-stars.dart",
+      "cause": "CL5-001 (HG-12, D-65): no star hides h_1 any more; the overloads beside it are h_1_2 and h_2"
+    },
+    {
+      "set": "hg12",
+      "path": "unrenamed.dart",
+      "cause": "CL5-002 (HG-12, D-65): an unrenamed re-export keeps the names its library wrote; 1.1.1 bound fn_2 to the first overload"
+    },
+    {
+      "set": "three",
+      "path": "nodes/math/ConditionalNode.dart",
+      "cause": "I-25 (D-67): a private type 1.1.1 gave a number (SelectExtension_2) is SelectExtension$private"
+    },
+    {
+      "set": "three",
+      "path": "nodes/math/MathNode.dart",
+      "cause": "I-25 (D-67): the private MixExtension_2 and SmoothstepExtension_2 are MixExtension$private and SmoothstepExtension$private"
+    },
+    {
+      "set": "names",
+      "path": "heritage.dart",
+      "cause": "I-25 (D-67): the exported function Heir_foo has its name; the static written beside the class Heir is Heir_foo_2"
+    },
+    {
+      "set": "i25",
+      "path": "index.dart",
+      "cause": "I-25 (D-67): private declarations give the exported names up, and identical ones are not written"
+    },
+    {
+      "set": "i25",
+      "path": "point.dart",
+      "cause": "I-25 (D-67): a class beside a function has the name, the function is JS$Point"
+    }
+  ],
+  "js_interop": [
+    {
+      "set": "pjs_calls",
+      "path": "calls.dart",
+      "cause": "D-50: the `call` method two supertypes' call signatures reach is restated (I-08); 1.1.1's output had EXTENSION_TYPE_INHERITED_MEMBER_CONFLICT"
+    },
+    {
+      "set": "pjs",
+      "path": "required.dart",
+      "cause": "I-04 (D-10): the initialized member keeps the checker's type, and the restated member whose types now relate is gone"
+    },
+    {
+      "set": "three",
+      "path": "constants.dart",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "three",
+      "path": "extras/curves/ArcCurve.dart",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "three",
+      "path": "extras/curves/CatmullRomCurve3.dart",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "three",
+      "path": "extras/curves/CubicBezierCurve.dart",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "three",
+      "path": "extras/curves/CubicBezierCurve3.dart",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "three",
+      "path": "extras/curves/EllipseCurve.dart",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "three",
+      "path": "extras/curves/LineCurve.dart",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "three",
+      "path": "extras/curves/LineCurve3.dart",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "three",
+      "path": "extras/curves/QuadraticBezierCurve.dart",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "three",
+      "path": "extras/curves/QuadraticBezierCurve3.dart",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "three",
+      "path": "extras/curves/SplineCurve.dart",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "i04",
+      "path": "probe.dart",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "conformance",
+      "path": "1.9",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "conformance",
+      "path": "1.9#2",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "conformance",
+      "path": "6.2",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "conformance",
+      "path": "12.1",
+      "cause": "I-04 (D-10)"
+    },
+    {
+      "set": "ovl",
+      "path": "overloads.dart",
+      "cause": "OVL (RS-32): overloads TypeScript tells apart by a string literal are named after that literal (`on_collisionStart`, `on_mouseDown`); 1.1.1 numbers them (`on_1`, `on_2`). `package:js` output is unchanged"
+    },
+    {
+      "set": "leaflet",
+      "path": "leaflet.dart",
+      "cause": "OVL (RS-32): overloads TypeScript tells apart by a string literal are named after that literal (`on_locationerror, on_resize, off_tileerror`); 1.1.1 numbers them (`on_7, on_4, off_14`). `package:js` output is unchanged"
+    },
+    {
+      "set": "legacy",
+      "path": "overloads.dart",
+      "cause": "OVL (RS-32): overloads TypeScript tells apart by a string literal are named after that literal (`createElement_img, createElement_video`); 1.1.1 numbers them (`createElement_1, createElement_2`). `package:js` output is unchanged"
+    },
+    {
+      "set": "cli_the_verbose_linker_report",
+      "path": "leaflet.dart",
+      "cause": "OVL (RS-32): the leaflet corpus's literal-keyed overloads carry their literal names, as in the leaflet set"
+    },
+    {
+      "set": "three",
+      "path": "nodes/Nodes.dart",
+      "cause": "EXP (I-17): a routeless public-name alias binds the name its export list gives, not the declaration's local name (THREE.ModelNode, not THREE.Object3DNode)"
+    },
+    {
+      "set": "three",
+      "path": "nodes/accessors/ModelNode.dart",
+      "cause": "EXP (I-18): `export default` of an imported name re-exports the declaration under its own Dart name; RC2-003: with its type beside its value"
+    },
+    {
+      "set": "exp_defaults",
+      "path": "import-default.dart",
+      "cause": "EXP (I-18): a barrel whose only export is `export default X` is written and re-exports X"
+    },
+    {
+      "set": "exp_stars",
+      "path": "stars-entry.dart",
+      "cause": "EXP (I-17): an explicit re-export is exported from the declaration its list names, not hidden by the stars"
+    },
+    {
+      "set": "exp_stars",
+      "path": "star-types-entry.dart",
+      "cause": "EXP (I-17): a type-only explicit re-export wins over the stars the same way"
+    },
+    {
+      "set": "exp_barrel",
+      "path": "barrel-index.dart",
+      "cause": "EXP (I-18): a barrel whose only export is `export default X` is written and re-exports X"
+    },
+    {
+      "set": "exp_barrel",
+      "path": "gref-index.dart",
+      "cause": "EXP (I-19): `export =` of a global declaration resolves; the entry library is written and re-exports it"
+    },
+    {
+      "set": "exp_barrel",
+      "path": "gref-merged-index.dart",
+      "cause": "EXP (I-19): `export =` of a merged global declaration resolves; the entry library is written and re-exports it"
+    },
+    {
+      "set": "exp_alias",
+      "path": "alias-entry.dart",
+      "cause": "EXP (I-17): an explicit re-export is exported from the declaration its list names, not hidden by the stars"
+    },
+    {
+      "set": "i20",
+      "path": "globals_a.dart",
+      "cause": "I-20: an interface merged with a class of one name is one Dart type; 1.1.1 wrote the halves apart (GlobalBox, GlobalBox_2)"
+    },
+    {
+      "set": "i20",
+      "path": "merge.dart",
+      "cause": "I-20: an interface merged with a class of one name is one Dart type; 1.1.1 wrote the halves apart (Box, Box_2, and Crate without the class half's value)"
+    },
+    {
+      "set": "hg9",
+      "path": "a.dart",
+      "cause": "OVL (RS-32), RC2-018: literal-keyed overload names"
+    },
+    {
+      "set": "hg9",
+      "path": "b.dart",
+      "cause": "OVL (RS-32): literal-keyed overload names"
+    },
+    {
+      "set": "hg9",
+      "path": "default-dual.dart",
+      "cause": "RC2-003: a default export shows the type and the value; 1.1.1 wrote no library"
+    },
+    {
+      "set": "hg9",
+      "path": "default-overloads.dart",
+      "cause": "RC2-003: a default export shows every overload; 1.1.1 wrote no library"
+    },
+    {
+      "set": "hg9",
+      "path": "explicit-one-star.dart",
+      "cause": "RC2-004: an explicit re-export wins over the star under every Dart name it has"
+    },
+    {
+      "set": "hg9",
+      "path": "explicit.dart",
+      "cause": "RC2-004: an explicit re-export wins over the stars under every Dart name it has"
+    },
+    {
+      "set": "hg9",
+      "path": "merge.dart",
+      "cause": "RC2-007: halves TypeScript merges are one type; 1.1.1 wrote `_2` types"
+    },
+    {
+      "set": "hg9",
+      "path": "named.dart",
+      "cause": "RC2-002, VFY-003: the barrel shows every name the declaring library writes, a class's extension and statics included"
+    },
+    {
+      "set": "hg9",
+      "path": "renamed.dart",
+      "cause": "RC2-002: a renamed re-export of literal overloads takes literal names"
+    },
+    {
+      "set": "hg9",
+      "path": "types.dart",
+      "cause": "RC2-005, RC2-006: no literal name equals the type's own; a Dart name two supertypes share is restated"
+    },
+    {
+      "set": "dates_shared",
+      "path": "c.dart",
+      "cause": "CL5-008 (HG-12, D-65): the class JSDate that b exports is not hidden by the generated support type of that name"
+    },
+    {
+      "set": "hg12",
+      "path": "a.dart",
+      "cause": "CL5-001 (HG-12, D-65): a made-up overload name gives way to an exported one, here to the constant fn_1 below the overloads and to b's h_1 beside them in two-stars"
+    },
+    {
+      "set": "hg12",
+      "path": "alias.dart",
+      "cause": "CL5-001 (HG-12, D-65): a made-up overload name gives way to an exported one, here to an alias of the same file"
+    },
+    {
+      "set": "hg12",
+      "path": "merge.dart",
+      "cause": "CL5-004 (HG-12): halves TypeScript merges are one type; 1.1.1 wrote `_2` types"
+    },
+    {
+      "set": "hg12",
+      "path": "ns-default.dart",
+      "cause": "CL5-007 (HG-12): the members of a namespace exported as default are re-exported; 1.1.1 wrote no library"
+    },
+    {
+      "set": "hg12",
+      "path": "ns-equals.dart",
+      "cause": "CL5-007 (HG-12): the members of a namespace exported with `export =` are re-exported; 1.1.1 wrote no library"
+    },
+    {
+      "set": "hg12",
+      "path": "object-names.dart",
+      "cause": "CL5-003 (HG-12): `toString()` beside `JS$toString` is restated under the name it hides; 1.1.1's output did not compile"
+    },
+    {
+      "set": "hg12",
+      "path": "over-star.dart",
+      "cause": "CL5-001 (HG-12, D-65): a made-up overload name gives way to an exported one the star brings; CL5-008: the listed name hides everything the star has for it"
+    },
+    {
+      "set": "hg12",
+      "path": "two-stars.dart",
+      "cause": "CL5-001 (HG-12, D-65): no star hides h_1 any more; the overloads beside it are h_1_2 and h_2"
+    },
+    {
+      "set": "hg12",
+      "path": "unrenamed.dart",
+      "cause": "CL5-002 (HG-12, D-65): an unrenamed re-export keeps the names its library wrote; 1.1.1 bound fn_2 to the first overload"
+    },
+    {
+      "set": "three",
+      "path": "nodes/math/ConditionalNode.dart",
+      "cause": "I-25 (D-67): a private type 1.1.1 gave a number (SelectExtension_2) is SelectExtension$private"
+    },
+    {
+      "set": "three",
+      "path": "nodes/math/MathNode.dart",
+      "cause": "I-25 (D-67): the private MixExtension_2 and SmoothstepExtension_2 are MixExtension$private and SmoothstepExtension$private"
+    },
+    {
+      "set": "names",
+      "path": "heritage.dart",
+      "cause": "I-25 (D-67): the exported function Heir_foo has its name; the static written beside the class Heir is Heir_foo_2"
+    },
+    {
+      "set": "i25",
+      "path": "index.dart",
+      "cause": "I-25 (D-67): private declarations give the exported names up, and identical ones are not written"
+    },
+    {
+      "set": "i25",
+      "path": "point.dart",
+      "cause": "I-25 (D-67): a class beside a function has the name, the function is JS$Point"
+    }
+  ]
+}

@@ -2,7 +2,7 @@ import * as ts from "ts-morph";
 import { IRType, TypeKind } from "@ir/type";
 import { parseType } from "./type";
 import { ParseContext } from "@parser/context";
-import { isNullOrUndefined } from "./keywords";
+import { combineNullish, isNullOrUndefined, nullishOf } from "./keywords";
 
 export function handleUnionType(
   node: ts.UnionTypeNode,
@@ -12,6 +12,8 @@ export function handleUnionType(
   const unionNodes = node.getTypeNodes();
 
   const isNullable = unionNodes.some(isNullOrUndefined);
+  const added = nullishOf(unionNodes);
+  const marked = (nullish: IRType["nullish"]): Pick<IRType, "nullish"> => (nullish ? { nullish } : {});
   const unionIRs = unionNodes.flatMap((unionNode, index) =>
     isNullOrUndefined(unionNode)
       ? []
@@ -29,7 +31,7 @@ export function handleUnionType(
   // this threw, and the emitter phase's try/catch turned a whole declaration
   // into `// ERROR emitting ...` (`T-15`).
   if (unionIRs.length === 0) {
-    return { kind: TypeKind.Any, name: TypeKind.Any, isNullable: true };
+    return { kind: TypeKind.Any, name: TypeKind.Any, isNullable: true, ...marked(added) };
   }
 
   // A union of one member *is* that member. Keeping the wrapper meant the IR
@@ -40,6 +42,7 @@ export function handleUnionType(
     return {
       ...unionIRs[0],
       isNullable: unionIRs[0].isNullable || isNullable,
+      ...marked(combineNullish(unionIRs[0].nullish, added)),
     };
   }
 
@@ -47,6 +50,7 @@ export function handleUnionType(
     kind: TypeKind.Union,
     name: TypeKind.Union,
     isNullable,
+    ...marked(added),
     unionTypes: unionIRs,
   };
 }

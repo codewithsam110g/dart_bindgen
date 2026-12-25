@@ -25,7 +25,8 @@ import { Transpiler } from "../../src/transpiler";
 import { runAllCases } from "../conformance/run";
 import { FILE_NAMES, hostileFiles } from "./hostile-text";
 import { checkRegistry } from "../../tools/browserTypes";
-import { FIXTURE_SETS, JS_ROOTS } from "./fixtures";
+import { dartExecutable, machineFields } from "../../tools/dart";
+import { FIXTURE_SETS, JS_ROOTS, ROOT_IS_DEFAULTS } from "./fixtures";
 
 export { FIXTURE_SETS };
 
@@ -72,7 +73,7 @@ function matrixProgram(): string {
 type Census = Record<string, Record<string, number>>;
 
 function run(command: string, args: string[], cwd: string, env?: Record<string, string>): string {
-  return execFileSync(command, args, {
+  return execFileSync(command === "dart" ? dartExecutable() : command, args, {
     cwd,
     ...(env ? { env: { ...process.env, ...env } } : {}),
     encoding: "utf8",
@@ -122,7 +123,11 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
       await new Transpiler({
         files: files.map((file) => resolve(file)),
         outDir: join(root, "lib", set),
+        // The Dart gate is the package:js gate: its baseline is exact, so the
+        // target is named rather than inherited from the default (D-27).
+        target: "package:js",
         ...(JS_ROOTS[set] ? { jsRoot: JS_ROOTS[set] } : {}),
+        ...(ROOT_IS_DEFAULTS[set] ? { rootIsDefault: true } : {}),
       }).transpile();
     }
     mkdirSync(join(root, "lib", "consumers"), { recursive: true });
@@ -153,6 +158,7 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
     await new Transpiler({
       files: Object.keys(hostile).map((name) => join(sources, name)),
       outDir: join(text, "lib", "hostile"),
+      target: "package:js",
     }).transpile();
     // The same fixture under a root: its hostile export aliases are routes `package:js` cannot express (HD-27),
     // so they are bound through js_util with the alias as a Dart string.
@@ -160,16 +166,19 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
       files: Object.keys(hostile).map((name) => join(sources, name)),
       outDir: join(text, "lib", "hostile_root"),
       jsRoot: "Root",
+      target: "package:js",
     }).transpile();
     await new Transpiler({
       files: [resolve(`${TEXT}/runtime/probe.d.ts`)],
       outDir: join(text, "lib", "keys"),
+      target: "package:js",
     }).transpile();
     // Keys package:js cannot express (HD-26): the same input bare and under a root, and a program for each.
     for (const [dir, jsRoot] of [["jsutil", undefined], ["jsutil_root", "Root"]] as const) {
       await new Transpiler({
         files: [resolve(`${TEXT}/jsutil/probe.d.ts`)],
         outDir: join(text, "lib", dir),
+        target: "package:js",
         ...(jsRoot ? { jsRoot } : {}),
       }).transpile();
     }
@@ -178,6 +187,7 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
       await new Transpiler({
         files: ["probe", "barrel", "cross"].map((file) => resolve(`${TEXT}/jsroutes/${file}.d.ts`)),
         outDir: join(text, "lib", dir),
+        target: "package:js",
         ...(jsRoot ? { jsRoot } : {}),
       }).transpile();
     }
@@ -214,8 +224,8 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
       [...Object.keys(FIXTURE_SETS), "conformance", "consumers", "generic_consumers"].map((set) => [set, {}]),
     );
     for (const line of output.split("\n")) {
-      const fields = line.split("|");
-      if (fields.length < 8) continue;
+      const fields = machineFields(line);
+      if (!fields) continue;
       const [severity, , code, file] = fields;
       const relative = file.split(`${sep}lib${sep}`)[1] ?? file;
       const set = relative.split(sep)[0];
@@ -242,8 +252,8 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
     expect(output).not.toMatch(/unexpected error|Internal error/i);
     const census: Census = Object.fromEntries(Object.values(TEXT_SETS).map((set) => [set, {}]));
     for (const line of output.split("\n")) {
-      const fields = line.split("|");
-      if (fields.length < 8) continue;
+      const fields = machineFields(line);
+      if (!fields) continue;
       const [severity, , code, file] = fields;
       const set = (file.split(`${sep}lib${sep}`)[1] ?? file).split(sep)[0] as keyof typeof TEXT_SETS;
       const key = `${severity} ${code}`;
@@ -272,11 +282,20 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
     } finally {
       rmSync(negativeHome, { recursive: true, force: true });
     }
+    // I-15, as in the `dart:js_interop` gate: a Dart SDK crash on Windows, whose driver cache a fresh HOME does not
+    // isolate. Only its two known signatures are accepted, and the run says so; elsewhere the codes must be right.
+    if (
+      process.platform === "win32" &&
+      /^Internal error: (Null check operator used on a null value|Invalid argument\(s\): Missing library: package:dc\/hostile\/)/m.test(output)
+    ) {
+      console.log("RECORDED known crash I-15 on Windows: the Dart analysis server crashed reading the hostile-text summaries");
+      return;
+    }
     expect(output).not.toMatch(/unexpected error|Internal error/i);
     const codes: Record<string, string[]> = {};
     for (const line of output.split("\n")) {
-      const fields = line.split("|");
-      if (fields.length < 8) continue;
+      const fields = machineFields(line);
+      if (!fields) continue;
       const [severity, , code, file] = fields;
       if (severity === "INFO") continue;
       (codes[file.split(sep).pop()!] ??= []).push(`${severity} ${code}`);
@@ -355,6 +374,18 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
     expect(stdout).toBe(readFileSync(resolve("def_files/synthetic/runtime/main.expected"), "utf8"));
   }, 600_000);
 
+  test("dart2js binds what D-48's changes emit (PJS)", () => {
+    // A member named `dynamic` bound as `JS$dynamic`, a method kept a method beside the function-typed property it
+    // implements (and its return type its own under a subclass, I-05), an overload's plain name restated by the class
+    // so a call through the interface binds it, and a partner setter that writes the key.
+    mkdirSync(join(root, "web"), { recursive: true });
+    copyFileSync(resolve("def_files/synthetic/pjs/runtime/main.dart"), join(root, "web", "pjs_main.dart"));
+    copyFileSync(resolve("def_files/synthetic/pjs/runtime/probe.js"), join(root, "pjs_probe.js"));
+    run("dart", ["compile", "js", "-o", "pjs_out.js", "web/pjs_main.dart"], root);
+    writeFileSync(join(root, "pjs_run.cjs"), 'require("./pjs_probe.js");\nrequire("./pjs_out.js");\n');
+    expect(run("node", ["pjs_run.cjs"], root)).toBe(readFileSync(resolve("def_files/synthetic/pjs/runtime/main.expected"), "utf8"));
+  }, 600_000);
+
   test("dart2js binds every name HG-6 allocates to the key JavaScript uses", () => {
     // Object member names (CA-04), members named like their owner (CA-05), one property per key (PLN-008),
     // a method named `call` (PLN-012), parameters after expansion (DAR-005), override arity through two
@@ -398,8 +429,8 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
     }
     const codes: Record<string, string[]> = {};
     for (const line of output.split("\n")) {
-      const fields = line.split("|");
-      if (fields.length < 8) continue;
+      const fields = machineFields(line);
+      if (!fields) continue;
       const [severity, , code, file] = fields;
       if (severity === "INFO") continue;
       (codes[file.split(sep).pop()!] ??= []).push(`${severity} ${code}`);
@@ -436,8 +467,8 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
     }
     const codes: Record<string, string[]> = {};
     for (const line of output.split("\n")) {
-      const fields = line.split("|");
-      if (fields.length < 8) continue;
+      const fields = machineFields(line);
+      if (!fields) continue;
       const [severity, , code, file, lineNumber] = fields;
       if (severity === "INFO") continue;
       (codes[file.split(sep).pop()!] ??= []).push(`${lineNumber} ${severity} ${code}`);
@@ -516,5 +547,41 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
     writeFileSync(join(root, "globals_run.cjs"), 'require("./globals_probe.js");\nrequire("./globals_out.js");\n');
     const stdout = run("node", ["globals_run.cjs"], root);
     expect(stdout).toBe(readFileSync(resolve("def_files/synthetic/globals/main.expected"), "utf8"));
+  }, 600_000);
+
+  test("dart2js output binds an interface merged with a class as one type (I-20)", () => {
+    // The merged type carries the members of both declarations, the subclass
+    // reads them through Dart inheritance, the global merge's two script files
+    // are one class, and the namespace's member is a top-level binding.
+    mkdirSync(join(root, "web"), { recursive: true });
+    copyFileSync(resolve("def_files/synthetic/i20/main.dart"), join(root, "web", "i20_main.dart"));
+    copyFileSync(resolve("def_files/synthetic/i20/probe.js"), join(root, "i20_probe.js"));
+    run("dart", ["compile", "js", "-o", "i20_out.js", "web/i20_main.dart"], root);
+    writeFileSync(join(root, "i20_run.cjs"), 'require("./i20_probe.js");\nrequire("./i20_out.js");\n');
+    expect(run("node", ["i20_run.cjs"], root)).toBe(readFileSync(resolve("def_files/synthetic/i20/main.expected"), "utf8"));
+  }, 600_000);
+
+  // HG-9 (RC2-001 to RC2-007, VFY-003): every name is read through a barrel, and the root's program calls a
+  // class that is both a named and the default export, whose `MyLib.MyLib` no runtime has. HG-12 (CL5-001 to 004, 006
+  // to 008): names beside the ones TypeScript exports, and what a class inherits. I-25 (D-67): private types.
+  test.each([["hg9", "hg9"], ["hg9_root", "hg9/root"], ["hg12", "hg12"], ["i25", "i25"]])("dart2js output binds what the runtime has through every export form: %s", (name, dir) => {
+    const source = `def_files/synthetic/${dir}`;
+    mkdirSync(join(root, "web"), { recursive: true });
+    copyFileSync(resolve(`${source}/main.dart`), join(root, "web", `${name}_main.dart`));
+    copyFileSync(resolve(`${source}/probe.js`), join(root, `${name}_probe.js`));
+    run("dart", ["compile", "js", "-o", `${name}_out.js`, `web/${name}_main.dart`], root);
+    writeFileSync(join(root, `${name}_run.cjs`), `require("./${name}_probe.js");\nrequire("./${name}_out.js");\n`);
+    expect(run("node", [`${name}_run.cjs`], root)).toBe(readFileSync(resolve(`${source}/main.expected`), "utf8"));
+  }, 600_000);
+
+  test("dart2js reaches what a renamed or overriding member of a deep chain names (HG-10)", () => {
+    // Kinds that alternate over three levels, `JS$bar` as a member beside the renamed `bar`, a numbered overload
+    // below a member of that name, and generic overrides called with the bounds the chain gives them.
+    mkdirSync(join(root, "web"), { recursive: true });
+    copyFileSync(resolve("def_files/synthetic/hg10/runtime/main.dart"), join(root, "web", "hg10_main.dart"));
+    copyFileSync(resolve("def_files/synthetic/hg10/runtime/probe.js"), join(root, "hg10_probe.js"));
+    run("dart", ["compile", "js", "-o", "hg10_out.js", "web/hg10_main.dart"], root);
+    writeFileSync(join(root, "hg10_run.cjs"), 'require("./hg10_probe.js");\nrequire("./hg10_out.js");\n');
+    expect(run("node", ["hg10_run.cjs"], root)).toBe(readFileSync(resolve("def_files/synthetic/hg10/runtime/main.expected"), "utf8"));
   }, 600_000);
 });

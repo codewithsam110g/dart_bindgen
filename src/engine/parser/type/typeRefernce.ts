@@ -20,6 +20,11 @@ function referenceNameNode(node: ReferenceLikeNode): ts.Node {
     : node.getExpression();
 }
 
+/** The last scope segment of a written or resolved name: `Outer.Inner` -> `Inner`. */
+function leafNameOf(name: string): string {
+  return name.slice(name.lastIndexOf(".") + 1);
+}
+
 function syntaxReference(node: ReferenceLikeNode, error?: unknown): IRReferenceTarget {
   const writtenName = referenceNameNode(node).getText();
   const checkerError =
@@ -152,50 +157,80 @@ function collectReferenceTarget(node: ReferenceLikeNode): CollectedReference {
       const type = node.getType();
       symbol = type.getAliasSymbol() ?? type.getSymbol();
       if (symbol?.isAlias()) symbol = symbol.getAliasedSymbol();
+      // The checker can answer through a merged symbol's other declaration: a
+      // class merged with an interface resolves its own heritage clause to the
+      // interface's heritage type (TypeScript's checker; reproduced through
+      // ts-morph 28 and typescript 5.8). Keep the fallback only when it names
+      // what was written; otherwise the written name's own pseudo-FQN is the
+      // honest answer, and the linker resolves it by name in this file.
+      if (symbol && leafNameOf(symbol.getName()) !== leafNameOf(writtenName)) {
+        symbol = undefined;
+      }
     }
 
     if (!symbol) return { reference: syntaxReference(node) };
 
-    const declarations = symbol.getDeclarations();
-    if (
-      declarations.length > 0 &&
-      declarations.every((declaration) =>
-        isStdlibFile(declaration.getSourceFile().getFilePath()),
-      )
-    ) {
-      const host = hostIdentityOf(symbol, declarations);
-      return host ? { host } : {};
-    }
-
-    const nonStdlibDeclarations = declarations.filter(
-      (declaration) =>
-        !isStdlibFile(declaration.getSourceFile().getFilePath()),
-    );
-    const primaryDeclarations = nonStdlibDeclarations.filter(
-      (declaration) => !isExternalModuleAugmentation(declaration),
-    );
-    const targetDeclarations =
-      primaryDeclarations.length > 0
-        ? primaryDeclarations
-        : nonStdlibDeclarations;
-
-    const candidates = [
-      ...new Set(
-        targetDeclarations
-          .map((declaration) => declarationFQN(declaration, symbol!.getName()))
-          .filter((fqn): fqn is string => fqn !== null),
-      ),
-    ].sort();
-
-    return {
-      reference:
-        candidates.length > 0
-          ? { writtenName, lookup: { kind: "checker", candidates } }
-          : syntaxReference(node),
-    };
+    return referenceOfSymbol(symbol, writtenName, () => syntaxReference(node));
   } catch (error) {
     return { reference: syntaxReference(node, error) };
   }
+}
+
+/**
+ * Resolves a reference from a symbol the checker already resolved: an alias is
+ * unwrapped, a symbol declared only by host libraries becomes a host identity,
+ * and otherwise the declaring FQNs become linkable candidates. Shared by the
+ * written-name path (`collectReferenceTarget`) and the checker-type path
+ * (`parseInferredType`, an enum member's initializer), so the two cannot drift.
+ */
+export function referenceOfSymbol(
+  symbol: ts.Symbol,
+  writtenName: string,
+  syntaxFallback: () => IRReferenceTarget,
+): CollectedReference {
+  let current = symbol;
+  if (current.isAlias()) {
+    const aliased = current.getAliasedSymbol();
+    if (aliased) current = aliased;
+  }
+
+  const declarations = current.getDeclarations();
+  if (
+    declarations.length > 0 &&
+    declarations.every((declaration) =>
+      isStdlibFile(declaration.getSourceFile().getFilePath()),
+    )
+  ) {
+    const host = hostIdentityOf(current, declarations);
+    return host ? { host } : {};
+  }
+
+  const nonStdlibDeclarations = declarations.filter(
+    (declaration) =>
+      !isStdlibFile(declaration.getSourceFile().getFilePath()),
+  );
+  const primaryDeclarations = nonStdlibDeclarations.filter(
+    (declaration) => !isExternalModuleAugmentation(declaration),
+  );
+  const targetDeclarations =
+    primaryDeclarations.length > 0
+      ? primaryDeclarations
+      : nonStdlibDeclarations;
+
+  const candidates = [
+    ...new Set(
+      targetDeclarations
+        .map((declaration) => declarationFQN(declaration, current.getName()))
+        .filter((fqn): fqn is string => fqn !== null),
+    ),
+  ].sort();
+
+  return {
+    reference:
+      candidates.length > 0
+        ? { writtenName, lookup: { kind: "checker", candidates } }
+        : syntaxFallback(),
+  };
 }
 
 export function handleTypeReferences(

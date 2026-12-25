@@ -142,6 +142,7 @@ exports[`Type Parser Snapshot Test > Complex Union - A | B | undef 1`] = `
     "line": 1,
   },
   "name": "union",
+  "nullish": "undefined",
   "originalText": "string | number | undefined",
   "unionTypes": [
     {
@@ -701,6 +702,7 @@ exports[`Type Parser Snapshot Test > Union - String? 1 1`] = `
     "line": 1,
   },
   "name": "string",
+  "nullish": "null",
   "originalText": "string | null",
 }
 `;
@@ -715,6 +717,7 @@ exports[`Type Parser Snapshot Test > Union - String? 2 1`] = `
     "line": 1,
   },
   "name": "string",
+  "nullish": "undefined",
   "originalText": "string | undefined",
 }
 `;
@@ -729,6 +732,7 @@ exports[`Type Parser Snapshot Test > Union - String? 3 1`] = `
     "line": 1,
   },
   "name": "string",
+  "nullish": "both",
   "originalText": "string | null | undefined",
 }
 `;

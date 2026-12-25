@@ -13,7 +13,7 @@ import { withTestProgram } from "../linker/test-program";
  */
 
 const dart = async (source: string) => {
-  const result = await Transpiler.transpileFromString(source, { fileName: "/lib.d.ts" });
+  const result = await Transpiler.transpileFromString(source, { fileName: "/lib.d.ts", target: "package:js" });
   expect(result.errors).toEqual([]);
   return result.content;
 };
@@ -216,7 +216,7 @@ describe("DAR-021: inherited constructors substitute the heritage arguments", ()
           "export declare class Sub extends Base<Item> {}",
         ].join("\n"),
       },
-      {},
+      { target: "package:js" },
       ({ dart }) => {
         const sub = dart.get("sub.d.ts")!;
         expect(sub).toContain("import 'base.dart' show Base, Opts;");

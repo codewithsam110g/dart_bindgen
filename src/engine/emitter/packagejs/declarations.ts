@@ -17,6 +17,7 @@ import { IRConstructSignature, IRParameter, IRTypeParam } from "@ir/signature";
 import { IRType, TypeKind } from "@ir/type";
 import { IRTypeAlias } from "@ir/typealias";
 import { IRVariable } from "@ir/variable";
+import { LibraryPlan } from "./library";
 import { enumValueType } from "./program";
 import { forEachIRTypeIn } from "@ir/visit";
 import { isCallableOnly, typedefCycle } from "./typedefs";
@@ -24,18 +25,26 @@ import { aliasUnionDisplay, isPlatformType } from "./types";
 import { BROWSER_TYPES } from "./browserTypes";
 import { codeSpan, commentLines, dartDocLines, dartString } from "./text";
 import {
+  AdoptedTypeParam,
   constructorTypeParameter,
   core as coreName,
   dateSupport,
   EmitContext,
   emitType,
+  emittedArguments,
   emitTypeParams,
+  NominalTypes,
   GENERATED_LIBRARY,
+  isDynamicLike,
+  keptBoundText,
   listElementOf,
+  plainText,
   REST_ARITY,
   restElement,
   sdkMapping,
+  substituteTypeParameters,
   typeAdmitsNull,
+  withRawSubstitution,
   withSubstitution,
   withTypeParams,
 } from "./types";
@@ -48,10 +57,16 @@ export interface EmitDiagnostic {
     | "CONSTRUCT_SIGNATURE_UNSUPPORTED"
     | "CONSTRUCTOR_TYPE_PARAMETER_DEGRADED"
     | "CONST_ENUM_MEMBER_WITHOUT_VALUE"
+    | "BOUND_WIDENED"
     | "HERITAGE_CYCLE"
     | "HERITAGE_DROPPED"
+    | "HERITAGE_DUPLICATE"
     | "HERITAGE_GENERIC_CONFLICT"
+    | "HERITAGE_KIND_CONFLICT"
+    | "HERITAGE_MEMBER_CONFLICT"
     | "HERITAGE_OVERLAP"
+    | "HERITAGE_SHAPE_DROPPED"
+    | "MEMBER_KIND_CONFLICT"
     | "NATIVE_NAME_CONFLICT";
   name: string;
   message: string;
@@ -81,8 +96,52 @@ function isComputed(binding: IRBindingName): boolean {
   return binding.name.startsWith("[") && binding.name.endsWith("]");
 }
 
-function isRenamed(binding: IRBindingName): boolean {
-  return dartName(binding) !== jsName(binding);
+/**
+ * What the declaration emitters have decided about one program. It belongs to that render's `ProgramIndex`, so two
+ * runs share nothing and none outlives its program (D-20); a watch session reuses the IR of files that did not
+ * change, and what is decided here (a rename depends on a superclass in another file) may have.
+ */
+interface ProgramFacts {
+  /** The FQN of every class or interface a heritage type resolved to, to key per-declaration decisions. */
+  fqns: WeakMap<object, string>;
+  /** The supertypes each declaration keeps (`keptHeritage`), and the declarations being decided. */
+  kept: Map<IRClass | IRInterface, KeptHeritage>;
+  deciding: Set<IRClass | IRInterface>;
+  /** Members emitted under a name of their own (`JS$name`, D-48 rule 1), because a supertype or a sibling has theirs. */
+  renamed: WeakMap<object, string>;
+}
+
+const FACTS = new WeakMap<EmitContext["index"], ProgramFacts>();
+
+function factsOf(index: EmitContext["index"]): ProgramFacts {
+  let facts = FACTS.get(index);
+  if (!facts) FACTS.set(index, (facts = { fqns: new WeakMap(), kept: new Map(), deciding: new Set(), renamed: new WeakMap() }));
+  return facts;
+}
+
+type Member = IRBindingName & { isStatic?: boolean };
+
+/**
+ * The Dart name of a class member. An instance member named `dynamic` is `JS$dynamic`, as other names Dart
+ * reserves are (D-48 rule 10): in the class body its name would answer for the type `dynamic`.
+ */
+function memberName(binding: Member, index: EmitContext["index"]): string {
+  const renamed = factsOf(index).renamed.get(binding);
+  if (renamed !== undefined) return renamed;
+  const name = dartName(binding);
+  return name === "dynamic" && !binding.isStatic ? "JS$dynamic" : name;
+}
+
+function isRenamed(binding: Member, index: EmitContext["index"]): boolean {
+  return memberName(binding, index) !== jsName(binding);
+}
+
+/**
+ * Whether a member is one of the class's own in Dart: what a subclass inherits, overrides or conflicts with. A
+ * renamed member is in the class's extension, and a computed one is a comment.
+ */
+function inClassBody(binding: Member, index: EmitContext["index"]): boolean {
+  return !binding.isStatic && !isComputed(binding) && !isRenamed(binding, index);
 }
 
 /**
@@ -95,7 +154,7 @@ function isTopLevelStatic(
   options: MemberOptions,
 ): boolean {
   if (!member.isStatic) return false;
-  return isRenamed(member) || options.inherited.has(jsName(member));
+  return isRenamed(member, options.context.index) || options.inherited.has(jsName(member));
 }
 
 /**
@@ -198,12 +257,17 @@ function jsAnnotation(path: string, indent = ""): string {
   return `${indent}@JS(${dartString(path)})`;
 }
 
-function memberAnnotation(binding: IRBindingName, indent = "  "): string[] {
-  return isRenamed(binding) ? [jsAnnotation(jsName(binding), indent)] : [];
+function memberAnnotation(binding: IRBindingName, index: EmitContext["index"], indent = "  "): string[] {
+  return isRenamed(binding, index) ? [jsAnnotation(jsName(binding), indent)] : [];
 }
 
 function computedComment(binding: IRBindingName, indent = "  "): string[] {
   return commentLines("//", `Unsupported computed JavaScript member preserved in IR: ${binding.name}`, indent);
+}
+
+/** The top-level name of something written beside the declaration being emitted (D-67). */
+export function companion(context: EmitContext, plain: string): string {
+  return context.index.companionName(context.currentFQN, plain);
 }
 
 function docs(node: { jsDoc?: string }, indent = ""): string[] {
@@ -302,6 +366,8 @@ interface MemberSink {
   topLevel: string[];
   /** The owner's JavaScript object, once a member that needs it has been written (`ownerObject`). */
   ownerObject?: string;
+  /** Setters written to partner an own getter (D-48 rule 9), by Dart name: the class provides them. */
+  partners?: Set<string>;
 }
 
 interface MemberOptions {
@@ -320,8 +386,13 @@ interface MemberOptions {
    * with the context their types are emitted in (type arguments substituted).
    */
   inherited: ReadonlyMap<string, readonly InheritedMember[]>;
+  /** The method whose type parameters a restated member takes, when it is not looked up in `inherited`. */
+  genericsFrom?: InheritedMember;
   /** Class type parameters are not in scope for statics in Dart. */
   staticContext?: EmitContext;
+  /** The writable members and the own getters of the set being emitted, by JavaScript name. */
+  ownSetters?: ReadonlySet<string>;
+  ownGetters?: ReadonlyMap<string, IRGetAccessor>;
 }
 
 function contextFor(member: { isStatic: boolean }, options: MemberOptions): MemberOptions {
@@ -334,10 +405,45 @@ interface InheritedMember {
   member: IRProperties | IRMethod | IRGetAccessor | IRSetAccessor;
   kind: "property" | "method" | "getter" | "setter";
   context: EmitContext;
+  /** From a structural-conformance edge (`E-43`): `covariant` only where the member differs from it. */
+  viaShape?: boolean;
+  /** Reached through a supertype PJS resolved from an alias or a wrapper (it was left out before). */
+  viaExpansion?: boolean;
+  /** The class or interface that declares it. */
+  owner: IRClass | IRInterface;
+  /** The same member seen through a raw clause (instantiated to bounds, not to TypeScript's defaults). */
+  rawContext?: EmitContext;
 }
 
 function covariantPrefix(member: IRBindingName & { isStatic: boolean }, options: MemberOptions): string {
-  return !member.isStatic && options.inherited.has(jsName(member)) ? "covariant " : "";
+  // A member of the class's extension overrides nothing, and `covariant` is a syntax error there (D-48 rule 3).
+  if (member.isStatic || isRenamed(member, options.context.index)) return "";
+  const chain = options.inherited.get(jsName(member));
+  if (!chain) return "";
+  // A structural-conformance edge (`E-43`) adds `covariant` only where the member differs from the shape's:
+  // identical members already override it.
+  return chain.some((entry) => !entry.viaShape || shapeMemberDiffers(member, entry, options)) ? "covariant " : "";
+}
+
+/** Whether an own member's type is not the type its structural-conformance shape gives that member. */
+function shapeMemberDiffers(
+  member: IRBindingName & { isStatic: boolean },
+  entry: InheritedMember,
+  options: MemberOptions,
+): boolean {
+  const own = member as Partial<IRProperties & IRSetAccessor>;
+  const ownText = own.parameter
+    ? emitType(own.parameter.type, options.context)
+    : own.type
+      ? propertyType(own as IRProperties, options.context)
+      : undefined;
+  const shape = entry.member as Partial<IRProperties & IRSetAccessor>;
+  const shapeText = shape.parameter
+    ? emitType(shape.parameter.type, entry.context)
+    : shape.type
+      ? propertyType(shape as IRProperties, entry.context)
+      : undefined;
+  return ownText === undefined || shapeText === undefined || ownText !== shapeText;
 }
 
 /** The type an inherited member exposes (property/getter type, return type). */
@@ -381,10 +487,91 @@ function provableSubtype(
   const childTarget = child.reference?.resolvedFQN;
   const parentTarget = parent.reference?.resolvedFQN;
   if (childTarget && parentTarget) {
-    if (childTarget === parentTarget) return true;
+    if (childTarget === parentTarget) {
+      // The same class with other type arguments is a subtype only through them: Dart generics are covariant.
+      const childArgs = child.genericArgs ?? [];
+      const parentArgs = parent.genericArgs ?? [];
+      if (childArgs.length === 0 || parentArgs.length === 0) return true;
+      return parentArgs.every((argument, index) => {
+        const own = childArgs[index];
+        return own === undefined || provableSubtype(own, childContext, argument, parentContext);
+      });
+    }
     return reachesSupertype(childTarget, parentTarget, childContext);
   }
   return false;
+}
+
+/** What the type emitter asks about project types (D-48 rule 6), answered over the supertypes Dart keeps. */
+export const NOMINAL: NominalTypes = {
+  subtype: (from, to, context) => from === to || reachesSupertype(from, to, context),
+  resolve: (type, context) => resolveNominal(type, context),
+  argumentsWithin: (type, context, bound, boundContext) => {
+    const [wanted] = expandHeritage(bound, boundContext);
+    const target = heritageTarget(wanted, boundContext);
+    if (!target || !wanted.genericArgs?.length) return true;
+    const found = instantiationOf(type, context, target.fqn);
+    if (!found) return true;
+    // Compared as they are written, a widened argument as its bound. A clause without arguments is raw in Dart: each
+    // is the bound its parameter keeps, or `dynamic`.
+    const own = found.type.genericArgs?.length
+      ? emittedArguments(target.typeParams, found.type.genericArgs, found.context)
+      : target.typeParams.map((parameter) =>
+          parameter.constraint && keptBoundText(parameter, found.context) !== undefined ? parameter.constraint : ANY,
+        );
+    return emittedArguments(target.typeParams, wanted.genericArgs, boundContext).every(
+      (argument, index) =>
+        isTopLike(emitType(argument, boundContext), boundContext) ||
+        provableSubtype(own[index], found.context, argument, boundContext),
+    );
+  },
+};
+
+/** How a type instantiates the project type `fqn` it is or reaches through the supertypes Dart keeps. */
+function instantiationOf(
+  type: IRType,
+  context: EmitContext,
+  fqn: string,
+  seen = new Set<string>(),
+): { type: IRType; context: EmitContext } | undefined {
+  for (const resolved of expandHeritage(type, context)) {
+    const target = heritageTarget(resolved, context);
+    if (!target || seen.has(target.fqn)) continue;
+    if (target.fqn === fqn) return { type: resolved, context };
+    seen.add(target.fqn);
+    const ir = target.facet.ir;
+    if (ir.kind !== IRDeclKind.Class && ir.kind !== IRDeclKind.Interface) continue;
+    const inner = { ...withSubstitution(context, target.typeParams, resolved.genericArgs, context), notes: undefined };
+    for (const parent of parentsOf(ir as IRClass | IRInterface, inner)) {
+      const found = instantiationOf(parent, inner, fqn, seen);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The project class or interface a type is in Dart. An alias of an intersection is a typedef of the intersection's
+ * first member (its `intersection` lowering), so for subtyping that member is what it is.
+ */
+function resolveNominal(type: IRType, context: EmitContext, seen = new Set<string>()): string | undefined {
+  for (const resolved of expandHeritage(type, context)) {
+    const target = heritageTarget(resolved, context);
+    const kind = target?.facet.ir.kind;
+    if (target && (kind === IRDeclKind.Class || kind === IRDeclKind.Interface)) return target.fqn;
+    if (target && kind === IRDeclKind.TypeAlias && !seen.has(target.fqn)) {
+      const map = new Map<string, IRType>();
+      target.typeParams.forEach((parameter, index) => {
+        const arg = resolved.genericArgs?.[index] ?? parameter.default;
+        if (arg) map.set(parameter.name, arg);
+      });
+      const body = substituteTypeParameters((target.facet.ir as IRTypeAlias).type, map);
+      const first = body.kind === TypeKind.Intersection ? body.intersectionTypes?.[0] : undefined;
+      const found = first ? resolveNominal(first, context, new Set([...seen, target.fqn])) : undefined;
+      if (found) return found;
+    }
+  }
+  return undefined;
 }
 
 function reachesSupertype(fromFQN: string, toFQN: string, context: EmitContext): boolean {
@@ -399,7 +586,8 @@ function reachesSupertype(fromFQN: string, toFQN: string, context: EmitContext):
     if (target?.kind !== "type") continue;
     const ir = target.facet.ir;
     if (ir.kind !== IRDeclKind.Class && ir.kind !== IRDeclKind.Interface) continue;
-    for (const parent of parentsOf(ir as IRClass | IRInterface)) {
+    factsOf(context.index).fqns.set(ir, fqn);
+    for (const parent of parentsOf(ir as IRClass | IRInterface, context)) {
       if (parent.reference?.resolvedFQN) queue.push(parent.reference.resolvedFQN);
     }
   }
@@ -423,56 +611,142 @@ function overriddenContext(
   const parentParams = (inherited.member as IRMethod).typeParams;
   if (parentParams.length === 0) return inherited.context;
   const scope = new Map(inherited.context.scope);
+  // They have the overrider's bounds as well, which are the overridden method's (`matchBounds`).
+  const bounds = new Map(inherited.context.bounds);
   parentParams.forEach((parameter, index) => {
     const own = ownTypeParams[index];
     const text = own ? (ownContext.scope.get(own.name) ?? own.dartName ?? own.name) : undefined;
     if (text) scope.set(parameter.name, text);
     else scope.delete(parameter.name);
+    if (own?.constraint) bounds.set(parameter.name, own);
+    else bounds.delete(parameter.name);
   });
-  return { ...inherited.context, scope };
+  return { ...inherited.context, scope, bounds };
 }
 
 /** Emitted value type for an overriding member, corrected when unprovable. */
-function overrideValueType(
+/** The doc-comment lines for a correction `chooseValueType` or `overrideParameters` made (D-49 point 8). */
+function correctionNote(note: string | readonly string[] | undefined, indent = "  "): string[] {
+  if (note === undefined) return [];
+  return (typeof note === "string" ? [note] : note).flatMap((line) => commentLines("///", line, indent));
+}
+
+/**
+ * The type an overriding member is written with, and the IR type and context it stands for. When it is not the type
+ * TypeScript declared, `note` says so, in the words of a doc comment: what was declared (`written`, for example
+ * `width?: number`), what Dart has instead and which overridden member decided it (D-09, D-49 point 8).
+ */
+function chooseValueType(
   member: IRBindingName & { isStatic: boolean },
   type: IRType,
   text: string,
   options: MemberOptions,
   ownTypeParams?: readonly IRTypeParam[],
-): string {
-  if (member.isStatic) return text;
-  const ancestors = options.inherited.get(jsName(member));
-  if (!ancestors) return text;
+  ownKind: "method" | "accessor" = "accessor",
+  role: "get" | "set" | "both" = "both",
+  written?: string,
+  legacyType?: IRType,
+): { text: string; type: IRType; context: EmitContext; note?: string } {
+  const own = { text, type, context: options.context };
+  // Extension members override nothing (D-48 rule 3). The chain compares like with like: a method's return
+  // type with its overridden methods', a property's type with its overridden properties' (D-48 rule 1, I-05).
+  if (member.isStatic || isRenamed(member, options.context.index)) return own;
+  // A getter is compared with the getters and properties it overrides, a setter with the setters and properties:
+  // a setter's parameter type is not what a getter returns.
+  const comparable = (kind: InheritedMember["kind"]) =>
+    ownKind === "method"
+      ? kind === "method"
+      : kind !== "method" && (role === "both" || (role === "get" ? kind !== "setter" : kind !== "getter"));
+  const entries = options.inherited.get(jsName(member)) ?? [];
+  const ancestors = entries.filter((entry) => !entry.viaShape && comparable(entry.kind));
+  if (ancestors.length === 0) return own;
   // The effective type is the first in [own, nearest, …, furthest] that is
   // provably a subtype of every type after it, so each ancestor's own
   // correction is respected.
-  const chain: { type: IRType; context: EmitContext; optional: boolean }[] = [
-    { type, context: options.context, optional: false },
-    ...ancestors.flatMap((inherited) => {
-      const parentType = inheritedValueType(inherited);
-      return parentType
-        ? [{
-            type: parentType,
-            context: overriddenContext(inherited, ownTypeParams, options.context),
-            optional:
-              inherited.kind === "property" && (inherited.member as IRProperties).isOptional,
-          }]
-        : [];
-    }),
-  ];
-  for (let i = 0; i < chain.length; i++) {
-    const ok = chain
-      .slice(i + 1)
-      .every((later) => provableSubtype(chain[i].type, chain[i].context, later.type, later.context));
-    if (!ok) continue;
-    if (i === 0) return text;
-    const chosen = chain[i];
-    const chosenText = emitType(chosen.type, chosen.context);
-    return chosen.optional && !typeAdmitsNull(chosen.type, chosen.context)
-      ? `${chosenText}?`
-      : chosenText;
-  }
-  return text;
+  type Link = { type: IRType; context: EmitContext; optional: boolean; owner?: string };
+  const link = (inherited: InheritedMember, context: EmitContext): Link | undefined => {
+    const parentType = inheritedValueType(inherited);
+    if (!parentType) return undefined;
+    return {
+      type: parentType,
+      context: overriddenContext({ ...inherited, context }, ownTypeParams, options.context),
+      optional: inherited.kind === "property" && (inherited.member as IRProperties).isOptional,
+      owner: `${inherited.owner.name}.${inherited.member.name}`,
+    };
+  };
+  const present = <T,>(value: T | undefined): value is T => value !== undefined;
+  const choose = (links: readonly Link[], first: Link): { link: Link; index: number } => {
+    const all = [first, ...links];
+    for (let i = 0; i < all.length; i++) {
+      if (all.slice(i + 1).every((later) => provableSubtype(all[i].type, all[i].context, later.type, later.context))) {
+        return { link: all[i], index: i };
+      }
+    }
+    return { link: first, index: 0 };
+  };
+  const render = (link: Link) => {
+    const chosenText = emitType(link.type, link.context);
+    const nullable = link.optional && !typeAdmitsNull(link.type, link.context);
+    return {
+      text: nullable ? `${chosenText}?` : chosenText,
+      type: nullable ? { ...link.type, isNullable: true } : link.type,
+      context: link.context,
+    };
+  };
+  const ownLink: Link = { type, context: options.context, optional: false };
+  const links = ancestors.flatMap((inherited) =>
+    [link(inherited, inherited.context), ...(inherited.rawContext ? [link(inherited, inherited.rawContext)] : [])].filter(present),
+  );
+  const picked = choose(links, ownLink);
+  if (picked.index === 0) return own;
+  const result = render(picked.link);
+  if (written === undefined || result.text === text) return result;
+  // Was this correction there before PJS? What the earlier chain (every overridden member of the name, whatever its kind,
+  // through TypeScript's own heritage, the declared types of an optional member) would have written is not news.
+  const earlier = entries
+    .filter((entry) => !entry.viaShape && !entry.viaExpansion)
+    .map((entry) => link(entry, entry.context))
+    .filter(present);
+  const before = choose(earlier, { ...ownLink, type: legacyType ?? type });
+  const unchanged = before.index !== 0 && render(before.link).text === result.text;
+  if (unchanged) return result;
+  // What changed: only whether the type admits null (an optional member over a required one), or the type.
+  const baseOf = (value: string) => (value.endsWith("?") ? value.slice(0, -1) : value);
+  const nullOnly = baseOf(result.text) === baseOf(text) && text.endsWith("?") && !result.text.endsWith("?");
+  const instead = nullOnly ? "non-null" : codeSpan(plainText(result.text));
+  return {
+    ...result,
+    note: `TypeScript: ${codeSpan(written)}; ${instead} here because the overridden member ${codeSpan(picked.link.owner ?? jsName(member))} is.`,
+  };
+}
+
+/**
+ * A setter that partners an own getter the supertypes have a setter for (D-48 rule 9, D-35's partner
+ * setter): the getter's type must be a subtype of the setter's, so when Dart cannot prove it for the type
+ * the supertype's setter takes, the class declares the setter itself, with the getter's type.
+ */
+function partnerSetter(
+  member: IRBindingName & { isStatic: boolean },
+  chosen: { text: string; type: IRType; context: EmitContext },
+  sink: MemberSink,
+  options: MemberOptions,
+): void {
+  if (member.isStatic || isRenamed(member, options.context.index) || options.ownSetters?.has(jsName(member))) return;
+  const entry = (options.inherited.get(jsName(member)) ?? []).find(
+    (candidate) =>
+      !candidate.viaShape &&
+      (candidate.kind === "setter" || (candidate.kind === "property" && !(candidate.member as IRProperties).isReadonly)),
+  );
+  if (!entry) return;
+  const parameter = setterParameter(entry);
+  if (provableSubtype(chosen.type, chosen.context, parameter.type, entry.context) || isDynamicLike(parameter.type, entry.context)) return;
+  const name = memberName(member, options.context.index);
+  sink.body.push(
+    ...commentLines("//", `${jsName(member)}: a setter of the getter's type, which Dart needs below the setter it overrides`, "  "),
+    ...memberAnnotation(member, options.context.index),
+    `  external set ${name}(covariant ${chosen.text} value);`,
+  );
+  (sink.partners ??= new Set()).add(name);
 }
 
 /**
@@ -484,18 +758,30 @@ function overrideParameters(
   method: IRMethod,
   context: EmitContext,
   options: MemberOptions,
-): string {
+): { text: string; notes: string[] } {
+  const notes: string[] = [];
   const modifier = covariantPrefix(method, options);
-  const inherited = method.isStatic ? undefined : options.inherited.get(jsName(method))?.[0];
-  if (!inherited || inherited.kind !== "method") {
-    return formatParameters(method.parameters, context, modifier);
+  // Methods are compared with methods only, and a member of the class's extension overrides nothing (D-48 rules 1 and 3).
+  const ancestors = method.isStatic || isRenamed(method, options.context.index)
+    ? []
+    : (options.inherited.get(jsName(method)) ?? []).filter((entry) => entry.kind === "method" && !entry.viaShape);
+  if (ancestors.length === 0) {
+    return { text: formatParameters(method.parameters, context, modifier), notes };
   }
-  const parent = inherited.member as IRMethod;
-  // What the nearest ancestor is emitted with, not what it declares: its own
-  // emission was padded with its ancestors' extra parameters, and this one
-  // must accept every one of them too (DAR-006).
-  const parentEffective = effectiveParameters(options.inherited.get(jsName(method)) ?? []);
-  const parentRequired = parent.parameters.filter((p) => !p.isOptional && !p.isRest).length;
+  // An override requires no more than the fewest any overridden declaration requires: an ancestor's own
+  // emission is already relaxed by its ancestors, so the minimum over the whole chain bounds it (D-48 rule 4).
+  const requiredBy = (ancestor: InheritedMember) =>
+    (ancestor.member as IRMethod).parameters.filter((p) => !p.isOptional && !p.isRest).length;
+  const parentRequired = Math.min(...ancestors.map(requiredBy));
+  const fewest = ancestors.find((ancestor) => requiredBy(ancestor) === parentRequired)!;
+  const ownerOf = (ancestor: InheritedMember) => `${ancestor.owner.name}.${ancestor.member.name}`;
+  // What the chain wrote before PJS: the nearest overridden member decides how many parameters stay required, and
+  // only the members TypeScript's own heritage reaches, in their default view, decide a parameter's type. A change
+  // from that is a correction this round names; what was already so is not news.
+  const earlier = (options.inherited.get(jsName(method)) ?? []).filter((entry) => !entry.viaShape && !entry.viaExpansion);
+  const earlierRequired = earlier[0]?.kind === "method" ? requiredBy(earlier[0]) : Infinity;
+  // What the ancestors are emitted with, not what they declare: their own emission was padded (DAR-006).
+  const slots = effectiveSlots(ancestors);
   const entries: { parameter: IRParameter; context: EmitContext }[] = [];
   method.parameters.forEach((parameter, index) => {
     let entry = { parameter, context };
@@ -503,61 +789,94 @@ function overrideParameters(
       // A narrowed parameter is fine with `covariant`, a widened one always;
       // anything else is unrelated in Dart. The effective type is the first in
       // [own, nearest, …] related to every overridden declaration after it.
-      const candidates = [
+      const candidates: { type: IRType; context: EmitContext; owner?: string }[] = [
         { type: parameter.type, context },
-        ...(options.inherited.get(jsName(method)) ?? [])
-          .filter((ancestor) => ancestor.kind === "method")
-          .flatMap((ancestor) => {
-            const other = (ancestor.member as IRMethod).parameters[index];
-            return other && !other.isRest
-              ? [{ type: other.type, context: overriddenContext(ancestor, method.typeParams, context) }]
-              : [];
-          }),
+        ...ancestors.flatMap((ancestor) => {
+          const other = (ancestor.member as IRMethod).parameters[index];
+          if (!other || other.isRest) return [];
+          const views = [ancestor, ...(ancestor.rawContext ? [{ ...ancestor, context: ancestor.rawContext }] : [])];
+          return views.map((view) => ({
+            type: other.type,
+            context: overriddenContext(view, method.typeParams, context),
+            owner: ownerOf(ancestor),
+          }));
+        }),
       ];
       const related = (a: (typeof candidates)[number], b: (typeof candidates)[number]) =>
         provableSubtype(a.type, a.context, b.type, b.context) ||
         provableSubtype(b.type, b.context, a.type, a.context);
-      const chosen =
-        candidates.find((candidate, i) =>
-          candidates.slice(i + 1).every((later) => related(candidate, later)),
-        ) ?? candidates[candidates.length - 1];
+      const pick = (list: typeof candidates) =>
+        list.find((candidate, i) => list.slice(i + 1).every((later) => related(candidate, later))) ?? list[list.length - 1];
+      const chosen = pick(candidates);
       if (chosen !== candidates[0]) {
         entry = { parameter: { ...parameter, type: chosen.type }, context: chosen.context };
+        const chosenText = emitType(chosen.type, chosen.context);
+        const legacy = pick([
+          candidates[0],
+          ...earlier.flatMap((ancestor) => {
+            const other = ancestor.kind === "method" ? (ancestor.member as IRMethod).parameters[index] : undefined;
+            return other && !other.isRest
+              ? [{ type: other.type, context: overriddenContext(ancestor, method.typeParams, context) }]
+              : [];
+          }),
+        ]);
+        const legacyText = legacy === candidates[0] ? undefined : emitType(legacy.type, legacy.context);
+        if (chosenText !== emitType(parameter.type, context) && chosenText !== legacyText) {
+          notes.push(
+            `TypeScript parameter ${codeSpan(`${parameter.name}: ${parameter.type.originalText ?? parameter.type.name}`)}; ` +
+              `${codeSpan(plainText(chosenText))} here because the overridden member ${codeSpan(chosen.owner ?? jsName(method))} is.`,
+          );
+        }
       }
     }
     if (index >= parentRequired && !parameter.isOptional && !parameter.isRest) {
       entry = { ...entry, parameter: { ...entry.parameter, isOptional: true } };
+      if (index < earlierRequired) {
+        notes.push(
+          `TypeScript parameter ${codeSpan(parameter.name)} is required; optional here because the overridden member ${codeSpan(ownerOf(fewest))} requires fewer parameters.`,
+        );
+      }
     }
     entries.push(entry);
   });
   const ownHasRest = method.parameters.some((parameter) => parameter.isRest);
   if (!ownHasRest) {
-    for (const extra of parentEffective.slice(method.parameters.length)) {
-      entries.push({
-        parameter: { ...extra.parameter, isOptional: !extra.parameter.isRest },
-        context: overriddenContext(extra.from, method.typeParams, context),
-      });
+    // Every position an ancestor accepts, a rest parameter counting as its REST_ARITY (D-48 rule 4).
+    const own = method.parameters.length;
+    for (let position = own; position < slots.length; position++) {
+      const slot = slots[position];
+      const text = { ...slot.parameter, isOptional: !slot.parameter.isRest };
+      entries.push({ parameter: text, context: overriddenContext(slot.from, method.typeParams, context) });
+      // One rest entry stands for all the positions a rest parameter covers.
+      if (slot.parameter.isRest) break;
     }
   }
-  return formatMixedParameters(entries, modifier);
+  return { text: formatMixedParameters(entries, modifier), notes };
 }
 
 /**
- * The parameters an inherited method is emitted with, from the overridden
- * declarations nearest first: each one's own, then the extras the one above
- * it accepts, unless it ends in a rest parameter, which takes them all.
+ * The positions the overridden declarations are emitted with, nearest declaration first: each one's own
+ * parameters, then the positions the ones above it add. A rest parameter occupies REST_ARITY positions
+ * and, as the last parameter, takes every position after it; positions the nearer declaration has
+ * are not replaced by it, so the list is as long as the longest.
  */
-function effectiveParameters(
+function effectiveSlots(
   ancestors: readonly InheritedMember[],
 ): { parameter: IRParameter; from: InheritedMember }[] {
-  let effective: { parameter: IRParameter; from: InheritedMember }[] = [];
-  const methods = ancestors.filter((ancestor) => ancestor.kind === "method");
-  for (const ancestor of [...methods].reverse()) {
-    const own = (ancestor.member as IRMethod).parameters.map((parameter) => ({ parameter, from: ancestor }));
-    const hasRest = own.some((entry) => entry.parameter.isRest);
-    effective = hasRest ? own : [...own, ...effective.slice(own.length)];
+  let slots: { parameter: IRParameter; from: InheritedMember }[] = [];
+  for (const ancestor of [...ancestors].reverse()) {
+    const own: { parameter: IRParameter; from: InheritedMember }[] = [];
+    for (const parameter of (ancestor.member as IRMethod).parameters) {
+      const entry = { parameter, from: ancestor };
+      if (parameter.isRest) {
+        for (let i = 0; i < REST_ARITY; i++) own.push(entry);
+      } else {
+        own.push(entry);
+      }
+    }
+    slots = [...own, ...slots.slice(own.length)];
   }
-  return effective;
+  return slots;
 }
 
 /** `formatParameters` for parameters drawn from different type contexts. */
@@ -606,9 +925,9 @@ function jsUtilBinding(
     // The extension's body sees the on-type's members unqualified: a member of the class
     // named like a `js_util` function must not capture the call (as in an augmentation).
     for (const fn of JS_UTIL_FUNCTIONS) if (context.shadowed?.has(fn)) context.plan.declare(fn);
-    return { site: jsUtilSite(context, context, "  ", "this"), name: dartName(member), target: sink.extension };
+    return { site: jsUtilSite(context, context, "  ", "this"), name: memberName(member, context.index), target: sink.extension };
   }
-  const name = `${options.ownerDartName}_${dartName(member)}`;
+  const name = companion(options.context, `${options.ownerDartName}_${dartName(member)}`);
   context.plan.declarePublic(name);
   return { site: jsUtilSite(context, context, "", ownerObject(sink, options)), name, target: sink.topLevel };
 }
@@ -629,15 +948,22 @@ function emitProperty(
     if (!property.isReadonly) target.push(jsUtilSetter(site, name, property, type, "value"));
     return;
   }
-  const type = overrideValueType(
+  // An optional member is nullable in Dart, so it overrides a required one only with the required one's type.
+  const chosen = chooseValueType(
     property,
-    property.type,
+    property.isOptional ? { ...property.type, isNullable: true } : property.type,
     propertyType(property, options.context),
     options,
+    undefined,
+    "accessor",
+    property.isReadonly ? "get" : "both",
+    `${property.name}${property.isOptional ? "?" : ""}: ${property.type.originalText ?? property.type.name}`,
+    property.type,
   );
-  const name = dartName(property);
+  const type = chosen.text;
+  const name = memberName(property, options.context.index);
   if (isTopLevelStatic(property, options)) {
-    const binding = `${options.ownerDartName}_${name}`;
+    const binding = companion(options.context, `${options.ownerDartName}_${name}`);
     const path = `${options.ownerJsPath}.${jsName(property)}`;
     sink.topLevel.push(...docs(property), jsAnnotation(path), `external ${type} get ${binding};`);
     if (!property.isReadonly) {
@@ -645,32 +971,100 @@ function emitProperty(
     }
     return;
   }
-  const target = isRenamed(property) ? sink.extension : sink.body;
+  const target = isRenamed(property, options.context.index) ? sink.extension : sink.body;
   const statics = property.isStatic ? "static " : "";
-  target.push(...docs(property, "  "));
-  target.push(...memberAnnotation(property), `  external ${statics}${type} get ${name};`);
+  target.push(...docs(property, "  "), ...correctionNote(chosen.note));
+  target.push(...memberAnnotation(property, options.context.index), `  external ${statics}${type} get ${name};`);
   if (!property.isReadonly) {
     target.push(
-      ...memberAnnotation(property),
+      ...memberAnnotation(property, options.context.index),
       `  external ${statics}set ${name}(${covariantPrefix(property, options)}${type} value);`,
     );
+  } else {
+    partnerSetter(property, chosen, sink, options);
   }
+}
+
+/**
+ * The overridden method whose type parameters, in number and in bounds, every override below it has in Dart: the one
+ * at the top of the chain that overrides nothing itself. Each method between it and the override was made to match
+ * it, so what those declare says nothing about what they are in the output (RC2-010). Only a method in the class
+ * body is overridden: an overload `f_1` or a renamed member is an extension's. Supertypes that disagree are not kept
+ * together (`genericsClash`), so any such method answers for all. Undefined when no type parameter is involved.
+ */
+function genericsRoot(
+  name: string,
+  chain: readonly InheritedMember[],
+  context: EmitContext,
+): InheritedMember | undefined {
+  const { index } = context;
+  const methods = chain.filter((entry) => entry.kind === "method" && inClassBody(entry.member, index));
+  const inheritsMethod = (owner: IRClass | IRInterface, seen = new Set<IRClass | IRInterface>()): boolean => {
+    if (seen.has(owner)) return false;
+    seen.add(owner);
+    return parentsOf(owner, context).some((parent) => {
+      const ir = heritageTarget(parent, context)?.facet.ir;
+      if (!ir || (ir.kind !== IRDeclKind.Class && ir.kind !== IRDeclKind.Interface)) return false;
+      const above = ir as IRClass | IRInterface;
+      return above.methods.some((method) => jsName(method) === name && inClassBody(method, index)) || inheritsMethod(above, seen);
+    });
+  };
+  return methods.find((entry) => !inheritsMethod(entry.owner));
+}
+
+function overriddenGenerics(method: IRMethod, options: MemberOptions): InheritedMember | undefined {
+  // A static is emitted top-level and a renamed member into the class's
+  // extension: neither overrides, so nothing needs matching (D-48 rule 3).
+  if (method.isStatic || isRenamed(method, options.context.index)) return undefined;
+  if (options.genericsFrom) return options.genericsFrom;
+  const chain = options.inherited.get(jsName(method)) ?? [];
+  if (method.typeParams.length === 0 && chain.every((entry) => !(entry.member as Partial<IRMethod>).typeParams?.length)) return undefined;
+  return genericsRoot(jsName(method), chain, options.context);
+}
+
+/**
+ * The bounds a method's type parameters keep in the output, by position, each in the environment of the class that
+ * declares the method, with `names` for its type parameters. A raw clause is seen as Dart instantiates it.
+ */
+function emittedBounds(
+  from: InheritedMember,
+  names: readonly IRTypeParam[],
+  context: EmitContext,
+): (AdoptedTypeParam["adopted"] | undefined)[] {
+  const seen = overriddenContext({ ...from, context: from.rawContext ?? from.context }, names, context);
+  const environment = { ...seen, currentFQN: factsOf(context.index).fqns.get(from.owner) };
+  return (from.member as IRMethod).typeParams.map((parameter) =>
+    parameter.constraint && keptBoundText(parameter, environment) !== undefined
+      ? { type: parameter.constraint, context: environment }
+      : undefined,
+  );
+}
+
+/** Whether two bounds are one type in Dart: the same text, once a typedef is the class it names. */
+function sameBound(a: AdoptedTypeParam["adopted"] | undefined, b: AdoptedTypeParam["adopted"] | undefined): boolean {
+  if (!a || !b) return !a && !b;
+  // A scratch plan: comparing registers no import in the library being written.
+  const plan = new LibraryPlan("");
+  const text = (bound: AdoptedTypeParam["adopted"]) => {
+    const context = { ...bound.context, plan, notes: undefined };
+    return expandHeritage(bound.type, context).map((type) => emitType(type, context)).join("&");
+  };
+  return text(a) === text(b);
 }
 
 /**
  * A Dart override must declare as many type parameters as the method it
  * overrides, and TypeScript does not require that (`id(x: string): string`
- * over `id<T>(x: T): T`). The override then takes the nearest overridden
- * method's type parameters, renamed apart from its own: its own types relate
- * to them through `overrideValueType` and `overrideParameters`, which widen
+ * over `id<T>(x: T): T`). The override then takes the overridden
+ * method's type parameters (`genericsRoot`), renamed apart from its own: its own types relate
+ * to them through `chooseValueType` and `overrideParameters`, which widen
  * to the overridden types where no subtype is provable, and a type parameter
  * of its own that Dart cannot declare reads as its bound (PLN-005).
  */
 function genericOverride(method: IRMethod, options: MemberOptions): IRMethod {
-  if (method.isStatic) return method;
-  const nearest = (options.inherited.get(jsName(method)) ?? []).find((ancestor) => ancestor.kind === "method");
-  if (!nearest) return method;
-  const parent = (nearest.member as IRMethod).typeParams;
+  const overridden = overriddenGenerics(method, options);
+  if (!overridden) return method;
+  const parent = (overridden.member as IRMethod).typeParams;
   if (parent.length === method.typeParams.length) return method;
   // Own type parameters beyond the parent's count are replaced by their bound
   // (or `Object?`) everywhere in the signature.
@@ -697,27 +1091,63 @@ function genericOverride(method: IRMethod, options: MemberOptions): IRMethod {
   };
 }
 
+const ANY: IRType = { kind: TypeKind.Any, name: "any", isNullable: false };
 const OBJECT_NULLABLE: IRType = { kind: TypeKind.Object, name: "Object", isNullable: true } as IRType;
 
-function substituteTypeParameters(type: IRType, map: ReadonlyMap<string, IRType>): IRType {
-  if (map.size === 0) return type;
-  const clone = structuredClone(type);
-  const visit = (node: IRType): IRType => {
-    if (node.kind === TypeKind.TypeReference && !node.reference && !node.host && map.has(node.name)) {
-      return { ...structuredClone(map.get(node.name)!), isNullable: node.isNullable || map.get(node.name)!.isNullable };
+/**
+ * Dart matches an override's type-parameter bounds against the overridden
+ * method's (dart2js: "Declared bound 'X' of type variable 'U' ... doesn't match
+ * the bound 'Object?' on overridden method"), and TypeScript does not: it lets
+ * an override narrow a bound, widen it or leave it out. The override therefore
+ * has the bounds the overridden method has in the output (`genericsRoot`,
+ * `emittedBounds`): where that method keeps none (its bound is a type
+ * parameter, an enum, the owner's own class) the override's falls to a comment,
+ * and where it keeps another one the override takes it (D-63). `declared` is
+ * how many of the type parameters are the method's own: the rest are the
+ * overridden method's (`genericOverride`).
+ */
+function matchBounds(
+  method: IRMethod,
+  declared: number,
+  options: MemberOptions,
+): { method: IRMethod; note?: string } | undefined {
+  const overridden = overriddenGenerics(method, options);
+  if (!overridden) return undefined;
+  const ownContext = withTypeParams(options.context, method.typeParams);
+  const wanted = emittedBounds(overridden, method.typeParams, ownContext);
+  const dropped: string[] = [];
+  const taken: string[] = [];
+  const typeParams = method.typeParams.map((parameter, index): IRTypeParam => {
+    const bound = wanted[index];
+    const mine =
+      parameter.constraint && keptBoundText(parameter, ownContext) !== undefined
+        ? { type: parameter.constraint, context: ownContext }
+        : undefined;
+    if (index < declared && sameBound(mine, bound)) return parameter;
+    const written = parameter.constraint
+      ? `${parameter.name} extends ${parameter.constraint.originalText ?? plainText(emitType(parameter.constraint, ownContext))}`
+      : undefined;
+    if (!bound) {
+      if (!mine) return parameter;
+      if (index < declared) dropped.push(written!);
+      return { ...parameter, constraint: undefined };
     }
-    for (const [key, value] of Object.entries(node)) {
-      if (Array.isArray(value)) {
-        (node as unknown as Record<string, unknown>)[key] = value.map((item) =>
-          item && typeof item === "object" && "kind" in item ? visit(item as IRType) : item,
-        );
-      } else if (value && typeof value === "object" && "kind" in value) {
-        (node as unknown as Record<string, unknown>)[key] = visit(value as IRType);
-      }
+    // No loss when TypeScript's own bound is the one taken (the override alone would have made it a comment).
+    if (index < declared && !(parameter.constraint && sameBound({ type: parameter.constraint, context: ownContext }, bound))) {
+      const text = plainText(emitType(bound.type, bound.context));
+      taken.push(`${parameter.name} extends ${text} stands for ${written ?? `${parameter.name} without a bound`}`);
     }
-    return node;
-  };
-  return visit(clone);
+    const adopted: AdoptedTypeParam = { ...parameter, constraint: bound.type, adopted: bound };
+    return adopted;
+  });
+  if (typeParams.every((parameter, index) => parameter === method.typeParams[index])) return undefined;
+  const notes = [
+    ...(dropped.length > 0
+      ? [`the overridden method's type parameter${dropped.length > 1 ? "s keep" : " keeps"} no Dart bound, so ${dropped.join(", ")} ${dropped.length > 1 ? "are" : "is"} left out: a Dart override's bound must match the overridden method's`]
+      : []),
+    ...(taken.length > 0 ? [`${taken.join(", ")}: a Dart override's bound must match the overridden method's`] : []),
+  ];
+  return { method: { ...method, typeParams }, ...(notes.length > 0 ? { note: notes.join("; ") } : {}) };
 }
 
 function emitMethod(method: IRMethod, sink: MemberSink, options: MemberOptions): void {
@@ -739,20 +1169,31 @@ function emitMethod(method: IRMethod, sink: MemberSink, options: MemberOptions):
         "  ",
       ),
     );
-    method = generic;
   }
+  const bounded = matchBounds(generic, method.typeParams.length, options);
+  if (bounded?.note) {
+    sink.body.push(...commentLines("//", `${jsName(method)}: ${bounded.note}`, "  "));
+    options.context.notes?.push({ code: "BOUND_WIDENED", message: `${jsName(method)}: ${bounded.note}` });
+  }
+  method = bounded?.method ?? generic;
   const context = withTypeParams(options.context, method.typeParams);
-  const returnType = overrideValueType(
+  const chosenReturn = chooseValueType(
     method,
     method.returnType,
     emitType(method.returnType, context),
     { ...options, context },
     method.typeParams,
+    "method",
+    "both",
+    `${method.name}(…): ${method.returnType.originalText ?? method.returnType.name}`,
   );
-  const signature = `${returnType} %NAME%${emitTypeParams(method.typeParams, context)}(${overrideParameters(method, context, options)})`;
-  const name = dartName(method);
+  const returnType = chosenReturn.text;
+  const parameters = overrideParameters(method, context, options);
+  const signature = `${returnType} %NAME%${emitTypeParams(method.typeParams, context)}(${parameters.text})`;
+  const notes = [...(chosenReturn.note ? [chosenReturn.note] : []), ...parameters.notes];
+  const name = memberName(method, options.context.index);
   if (isTopLevelStatic(method, options)) {
-    const binding = `${options.ownerDartName}_${name}`;
+    const binding = companion(options.context, `${options.ownerDartName}_${name}`);
     sink.topLevel.push(
       ...docs(method),
       jsAnnotation(`${options.ownerJsPath}.${jsName(method)}`),
@@ -760,11 +1201,12 @@ function emitMethod(method: IRMethod, sink: MemberSink, options: MemberOptions):
     );
     return;
   }
-  const target = isRenamed(method) ? sink.extension : sink.body;
+  const target = isRenamed(method, options.context.index) ? sink.extension : sink.body;
   const statics = method.isStatic ? "static " : "";
   target.push(
     ...docs(method, "  "),
-    ...memberAnnotation(method),
+    ...correctionNote(notes),
+    ...memberAnnotation(method, options.context.index),
     `  external ${statics}${signature.replace("%NAME%", name)};`,
   );
 }
@@ -779,27 +1221,34 @@ function emitGetter(getter: IRGetAccessor, sink: MemberSink, options: MemberOpti
     target.push(...jsUtilGetter(site, name, getter, getter.type, emitType(getter.type, options.context), getter));
     return;
   }
-  const type = overrideValueType(
+  const chosen = chooseValueType(
     getter,
     getter.type,
     emitType(getter.type, options.context),
     options,
+    undefined,
+    "accessor",
+    "get",
+    `get ${getter.name}(): ${getter.type.originalText ?? getter.type.name}`,
   );
-  const name = dartName(getter);
+  const type = chosen.text;
+  const name = memberName(getter, options.context.index);
   if (isTopLevelStatic(getter, options)) {
     sink.topLevel.push(
       ...docs(getter),
       jsAnnotation(`${options.ownerJsPath}.${jsName(getter)}`),
-      `external ${type} get ${options.ownerDartName}_${name};`,
+      `external ${type} get ${companion(options.context, `${options.ownerDartName}_${name}`)};`,
     );
     return;
   }
-  const target = isRenamed(getter) ? sink.extension : sink.body;
+  const target = isRenamed(getter, options.context.index) ? sink.extension : sink.body;
   target.push(
     ...docs(getter, "  "),
-    ...memberAnnotation(getter),
+    ...correctionNote(chosen.note),
+    ...memberAnnotation(getter, options.context.index),
     `  external ${getter.isStatic ? "static " : ""}${type} get ${name};`,
   );
+  partnerSetter(getter, chosen, sink, options);
 }
 
 function emitSetter(setter: IRSetAccessor, sink: MemberSink, options: MemberOptions): void {
@@ -813,24 +1262,44 @@ function emitSetter(setter: IRSetAccessor, sink: MemberSink, options: MemberOpti
     target.push(jsUtilSetter(site, name, setter, type, parameterName(setter.parameter)));
     return;
   }
-  const parameterType = overrideValueType(
+  const written = `set ${setter.name}(${setter.parameter.name}: ${setter.parameter.type.originalText ?? setter.parameter.type.name})`;
+  const chosenParameter = chooseValueType(
     setter,
     setter.parameter.type,
     emitType(setter.parameter.type, options.context),
     options,
+    undefined,
+    "accessor",
+    "set",
+    written,
   );
+  let parameterType = chosenParameter.text;
+  let notes: string[] = chosenParameter.note ? [chosenParameter.note] : [];
+  // The getter of the same declaration must be a subtype of its setter's type; when Dart cannot prove it,
+  // the setter takes the getter's type (D-48 rule 9).
+  const own = options.ownGetters?.get(jsName(setter));
+  if (own && !setter.isStatic && !isRenamed(setter, options.context.index)) {
+    const getter = chooseValueType(own, own.type, emitType(own.type, options.context), options);
+    const taken = chooseValueType(setter, setter.parameter.type, parameterType, options, undefined, "accessor", "set");
+    if (!provableSubtype(getter.type, getter.context, taken.type, taken.context) && !isDynamicLike(taken.type, taken.context)) {
+      // The pair keeps its own types in TypeScript (5.1 lets a setter take what the getter is not a subtype of).
+      notes = [`TypeScript: ${codeSpan(written)}; ${codeSpan(plainText(getter.text))} here because Dart needs the getter's type to be a subtype of its setter's.`];
+      parameterType = getter.text;
+    }
+  }
   const parameter = `${covariantPrefix(setter, options)}${parameterType} ${parameterName(setter.parameter)}`;
-  const name = dartName(setter);
+  const name = memberName(setter, options.context.index);
   if (isTopLevelStatic(setter, options)) {
     sink.topLevel.push(
       jsAnnotation(`${options.ownerJsPath}.${jsName(setter)}`),
-      `external set ${options.ownerDartName}_${name}(${parameter});`,
+      `external set ${companion(options.context, `${options.ownerDartName}_${name}`)}(${parameter});`,
     );
     return;
   }
-  const target = isRenamed(setter) ? sink.extension : sink.body;
+  const target = isRenamed(setter, options.context.index) ? sink.extension : sink.body;
   target.push(
-    ...memberAnnotation(setter),
+    ...correctionNote(notes),
+    ...memberAnnotation(setter, options.context.index),
     `  external ${setter.isStatic ? "static " : ""}set ${name}(${parameter});`,
   );
 }
@@ -865,7 +1334,15 @@ interface MemberSet {
   setAccessors: readonly IRSetAccessor[];
 }
 
-function emitMembers(members: MemberSet, sink: MemberSink, options: MemberOptions): void {
+function emitMembers(members: MemberSet, sink: MemberSink, given: MemberOptions): void {
+  const options: MemberOptions = {
+    ...given,
+    ownSetters: new Set([
+      ...members.setAccessors.filter((setter) => !setter.isStatic).map((setter) => jsName(setter)),
+      ...members.properties.filter((property) => !property.isStatic && !property.isReadonly).map((property) => jsName(property)),
+    ]),
+    ownGetters: new Map(members.getAccessors.filter((getter) => !getter.isStatic).map((getter) => [jsName(getter), getter] as const)),
+  };
   for (const property of members.properties) emitProperty(property, sink, contextFor(property, options));
   for (const method of members.methods) emitMethod(method, sink, contextFor(method, options));
   for (const getter of members.getAccessors) emitGetter(getter, sink, contextFor(getter, options));
@@ -892,12 +1369,18 @@ interface Heritage {
   dropped: string[];
   /** Project interfaces/classes whose members a concrete class must restate. */
   implemented: (IRInterface | IRClass)[];
+  /** Supertypes left out because Dart forbids them (D-48 rules 1, 2 and 5). */
+  leftOut: LeftOut[];
+  renamedMembers: RenamedMember[];
 }
 
 function heritageTarget(type: IRType, context: EmitContext) {
   const fqn = type.reference?.resolvedFQN;
   const target = fqn ? context.index.typeTarget(fqn) : undefined;
-  return target?.kind === "type" ? target : undefined;
+  if (target?.kind !== "type") return undefined;
+  const ir = target.facet.ir;
+  if (ir.kind === IRDeclKind.Class || ir.kind === IRDeclKind.Interface) factsOf(context.index).fqns.set(ir, target.fqn);
+  return target;
 }
 
 /** Whether a heritage type lowers to something Dart can `implement`. */
@@ -939,7 +1422,7 @@ function provideDeep(
   if (seen.has(declaration)) return;
   seen.add(declaration);
   provide(declaration);
-  for (const parent of parentsOf(declaration)) {
+  for (const parent of parentsOf(declaration, context)) {
     const ir = heritageTarget(parent, context)?.facet.ir;
     if (ir && (ir.kind === IRDeclKind.Class || ir.kind === IRDeclKind.Interface)) {
       provideDeep(ir as IRClass | IRInterface, provide, context, seen);
@@ -1001,7 +1484,7 @@ function providedProperties(
     if (getter.isStatic || into.has(jsName(getter))) continue;
     into.set(jsName(getter), { type: getter.type, context, optional: false, readonly: !setters.has(jsName(getter)) });
   }
-  for (const parent of parentsOf(declaration)) {
+  for (const parent of declaredParents(declaration, context)) {
     const target = heritageTarget(parent, context);
     const ir = target?.facet.ir;
     if (!ir || (ir.kind !== IRDeclKind.Class && ir.kind !== IRDeclKind.Interface)) continue;
@@ -1099,7 +1582,7 @@ function structuralConformances(
       }
     }
     if (!keysFit) continue;
-    if (reachesSupertype(self, shape.fqn, context) || reachesSupertype(shape.fqn, self, context)) continue;
+    if (reachesDeclared(self, shape.fqn, context) || reachesDeclared(shape.fqn, self, context)) continue;
     // The shape's full property set, inherited included, on both sides.
     const required = [...providedProperties(ir, context)].map(([name, property]) => ({
       name,
@@ -1141,38 +1624,642 @@ function structuralConformances(
   return result;
 }
 
-function computeHeritage(
-  extendsTypes: readonly IRType[],
-  implementsTypes: readonly IRType[],
+// ---------------------------------------------------------------------------
+// The supertypes a declaration keeps (D-48 rules 1, 2, 5 and 6)
+
+type MemberKind = "method" | "accessor";
+
+type LeftOutCode =
+  | "HERITAGE_CYCLE"
+  | "HERITAGE_DUPLICATE"
+  | "HERITAGE_GENERIC_CONFLICT"
+  | "HERITAGE_KIND_CONFLICT"
+  | "HERITAGE_MEMBER_CONFLICT"
+  | "HERITAGE_SHAPE_DROPPED";
+
+/**
+ * A member given a name of its own: it is the other kind than the member of its name in the `extends` class, which
+ * cannot be left out, or (`hidden`) it is an extension's member and a supertype has a member of its name in the class.
+ */
+interface RenamedMember {
+  name: string;
+  renamed: string;
+  hidden?: boolean;
+}
+
+/** A supertype TypeScript gave the declaration and Dart cannot take, with what made Dart refuse it. */
+interface LeftOut {
+  code: LeftOutCode;
+  /** The supertype as TypeScript wrote it. */
+  text: string;
+  detail: string;
+}
+
+/**
+ * The supertypes a declaration has in Dart: its TypeScript heritage after D-48's rules, then the
+ * structural-conformance edges (`E-43`) that can compile. Decided once per declaration, from the
+ * IR alone, and shared by everything that walks supertypes (the override chain, what a class must
+ * restate, nominal subtyping), so no walker sees an edge another one left out.
+ */
+interface KeptHeritage {
+  extendsType?: IRType;
+  implementsTypes: IRType[];
+  /** The kept supertypes that are structural-conformance edges. */
+  shapes: ReadonlySet<IRType>;
+  /** The kept supertypes that are not what TypeScript wrote: an alias or a `Partial`/`Required`/`Readonly` resolved. */
+  expanded: ReadonlySet<IRType>;
+  /** `extends X` / `implements X` for a supertype that lowers to no Dart class. */
+  dropped: string[];
+  leftOut: LeftOut[];
+  renamedMembers: RenamedMember[];
+}
+
+function ownKinds(
+  declaration: IRClass | IRInterface,
+  into = new Map<string, Set<MemberKind>>(),
+): Map<string, Set<MemberKind>> {
+  const mark = (members: readonly (IRBindingName & { isStatic?: boolean })[], kind: MemberKind) => {
+    for (const member of members) {
+      if (member.isStatic) continue;
+      const set = into.get(jsName(member)) ?? new Set<MemberKind>();
+      set.add(kind);
+      into.set(jsName(member), set);
+    }
+  };
+  mark(declaration.methods, "method");
+  mark(declaration.properties, "accessor");
+  mark(declaration.getAccessors, "accessor");
+  mark(declaration.setAccessors, "accessor");
+  return into;
+}
+
+/**
+ * Whether each name a class inherits from a supertype is a method or an accessor in Dart: the members in the class
+ * bodies of the supertype and of its own supertypes, and those of the platform classes they implement. A member
+ * renamed out of a class body hides nothing from the classes below it (RC2-012).
+ */
+function inheritedKindsOf(type: IRType, context: EmitContext, into: Map<string, Set<MemberKind>>, seen = new Set<object>()): void {
+  const mark = (name: string, kind: MemberKind) => into.set(name, (into.get(name) ?? new Set<MemberKind>()).add(kind));
+  for (const [name, set] of hostKinds(type, context) ?? []) for (const kind of set) mark(name, kind);
+  const ir = heritageTarget(type, context)?.facet.ir;
+  if (!ir || (ir.kind !== IRDeclKind.Class && ir.kind !== IRDeclKind.Interface) || seen.has(ir)) return;
+  seen.add(ir);
+  const owner = ir as IRClass | IRInterface;
+  // Its supertypes first: deciding what it keeps decides which of its members are renamed.
+  for (const parent of parentsOf(owner, context)) inheritedKindsOf(parent, context, into, seen);
+  for (const method of owner.methods) if (inClassBody(method, context.index)) mark(jsName(method), "method");
+  for (const member of [...owner.properties, ...owner.getAccessors, ...owner.setAccessors]) {
+    if (inClassBody(member, context.index)) mark(jsName(member), "accessor");
+  }
+}
+
+function kindConflict(
+  kept: ReadonlyMap<string, ReadonlySet<MemberKind>>,
+  candidate: ReadonlyMap<string, ReadonlySet<MemberKind>>,
+): string | undefined {
+  for (const [name, kinds] of candidate) {
+    const have = kept.get(name);
+    if (have && new Set([...have, ...kinds]).size > 1) return name;
+  }
+  return undefined;
+}
+
+/** Whether `from` reaches `to` through TypeScript's own heritage (the graph before any edge is left out). */
+function reachesDeclared(from: string, to: string, context: EmitContext, seen = new Set<string>()): boolean {
+  if (from === to) return true;
+  if (seen.has(from)) return false;
+  seen.add(from);
+  const target = context.index.typeTarget(from);
+  if (target?.kind !== "type") return false;
+  const ir = target.facet.ir;
+  if (ir.kind !== IRDeclKind.Class && ir.kind !== IRDeclKind.Interface) return false;
+  factsOf(context.index).fqns.set(ir, from);
+  return declaredParents(ir as IRClass | IRInterface, context).some((parent) => {
+    const fqn = heritageTarget(parent, context)?.fqn;
+    return fqn !== undefined && reachesDeclared(fqn, to, context, seen);
+  });
+}
+
+/**
+ * Whether the class `from` is `to` or extends it, by the `extends` clauses alone (RC2-015). A cycle that goes through
+ * an `implements` clause or an interface is broken there, and its `extends` clauses stay.
+ */
+function superclassReaches(from: string, to: string, context: EmitContext): boolean {
+  const seen = new Set<string>();
+  let current: string | undefined = from;
+  while (current !== undefined && !seen.has(current)) {
+    if (current === to) return true;
+    seen.add(current);
+    const target = context.index.typeTarget(current);
+    const written = target?.kind === "type" && target.facet.ir.kind === IRDeclKind.Class ? (target.facet.ir as IRClass).extends : undefined;
+    current = (written ? expandHeritage(written, context) : [])
+      .map((type) => heritageTarget(type, context))
+      .find((parent) => parent?.facet.ir.kind === IRDeclKind.Class)?.fqn;
+  }
+  return false;
+}
+
+/** Every generic project type a supertype is or reaches, with the Dart text of its type arguments. */
+function genericAncestry(
+  type: IRType,
   context: EmitContext,
-  isConcreteClass: boolean,
-): Heritage {
-  const heritage: Heritage = { implementsClauses: [], dropped: [], implemented: [] };
-  for (const type of extendsTypes) {
-    const target = heritageTarget(type, context);
-    // Only a class extends, and only a class: an interface inherits through
-    // `implements`, which needs no superclass constructor.
-    if (isConcreteClass && target?.facet.ir.kind === IRDeclKind.Class && !heritage.extendsClause) {
-      heritage.extendsClause = emitType(type, context);
-    } else if (implementable(type, context) && (!isConcreteClass || target)) {
-      heritage.implementsClauses.push(emitType(type, context));
-      if (target && isConcreteClass) {
-        heritage.implemented.push(target.facet.ir as IRInterface | IRClass);
-      }
-    } else {
-      heritage.dropped.push(`extends ${originalOf(type)}`);
+  into: Map<string, string>,
+  seen = new Set<string>(),
+): void {
+  const target = heritageTarget(type, context);
+  if (!target || seen.has(target.fqn)) return;
+  seen.add(target.fqn);
+  const ir = target.facet.ir as IRClass | IRInterface;
+  const inner = withSubstitution({ ...context, scope: new Map(context.scope) }, ir.typeParams, type.genericArgs, context);
+  if (ir.typeParams.length > 0 && !into.has(target.fqn)) {
+    // A raw clause stays raw (Dart instantiates it to bounds), so it is a set of arguments of its own.
+    const args = type.genericArgs?.length
+      ? ir.typeParams.map((parameter) => inner.scope.get(parameter.name) ?? "").join(", ")
+      : "<raw>";
+    into.set(target.fqn, args);
+  }
+  for (const grand of parentsOf(ir, inner)) genericAncestry(grand, inner, into, seen);
+}
+
+/** Dart's `List`, `Iterable` and `Object` members: an array-like type that declares one of these cannot implement `List`. */
+const LIST_MEMBERS: ReadonlySet<string> = new Set(
+  ("add addAll any asMap cast clear contains elementAt every expand fillRange first firstWhere fold followedBy forEach " +
+    "getRange hashCode indexOf indexWhere insert insertAll isEmpty isNotEmpty iterator join last lastIndexOf " +
+    "lastIndexWhere lastWhere length map noSuchMethod reduce remove removeAt removeLast removeRange removeWhere " +
+    "replaceRange retainWhere reversed runtimeType setAll setRange shuffle single singleWhere skip skipWhile sort " +
+    "sublist take takeWhile toList toSet toString where whereType").split(" "),
+);
+
+function clashesWithList(declaration: IRClass | IRInterface, context: EmitContext): boolean {
+  for (const name of ownKinds(declaration).keys()) if (LIST_MEMBERS.has(name)) return true;
+  for (const name of inheritedNames(declaration, context)) if (LIST_MEMBERS.has(name)) return true;
+  return false;
+}
+
+function isArrayHeritage(type: IRType, context: EmitContext): boolean {
+  const identity =
+    type.host ?? (type.reference?.resolvedFQN ? context.index.augmentedHost(type.reference.resolvedFQN) : undefined);
+  return identity !== undefined && (identity.qualifiedName === "Array" || identity.qualifiedName === "ReadonlyArray");
+}
+
+function heritageEnvironment(declaration: IRClass | IRInterface, fqn: string, context: EmitContext): EmitContext {
+  const scope = new Map<string, string>();
+  for (const parameter of declaration.typeParams) scope.set(parameter.name, parameter.dartName ?? parameter.name);
+  // A scratch plan: deciding what a declaration keeps registers nothing in any library being written.
+  return {
+    ...context,
+    plan: new LibraryPlan(""),
+    scope,
+    bounds: new Map(declaration.typeParams.flatMap((p) => (p.constraint ? [[p.name, p] as const] : []))),
+    notes: undefined,
+    shadowed: undefined,
+    currentFQN: fqn,
+    file: fqn.split("::")[0],
+  };
+}
+
+function keptHeritage(declaration: IRClass | IRInterface, context: EmitContext): KeptHeritage {
+  const { fqns, kept: byDeclaration, deciding } = factsOf(context.index);
+  const cached = byDeclaration.get(declaration);
+  if (cached) return cached;
+  const fqn = fqns.get(declaration);
+  if (!fqn || deciding.has(declaration)) {
+    // Unknown or being decided: everything TypeScript wrote, undecided. Not cached.
+    const types = declaredParents(declaration, context);
+    const isClass = declaration.kind === IRDeclKind.Class;
+    const extendsType = isClass ? types.find((t) => heritageTarget(t, context)?.facet.ir.kind === IRDeclKind.Class) : undefined;
+    return {
+      ...(extendsType ? { extendsType } : {}),
+      implementsTypes: types.filter((t) => t !== extendsType),
+      shapes: new Set(),
+      expanded: new Set(),
+      dropped: [],
+      leftOut: [],
+      renamedMembers: [],
+    };
+  }
+  deciding.add(declaration);
+  try {
+    const kept = decideHeritage(declaration, fqn, context);
+    byDeclaration.set(declaration, kept);
+    return kept;
+  } finally {
+    deciding.delete(declaration);
+  }
+}
+
+/** One declaration of an instance member a supertype brings, with the environment its types are written in. */
+interface MemberSignature {
+  method?: IRMethod;
+  /** Where a declared method comes from, for its type parameters (`genericsClash`). */
+  entry?: InheritedMember;
+  /** The value type of a property or getter. */
+  type?: IRType;
+  context: EmitContext;
+}
+
+/**
+ * Every instance member a supertype has, own and inherited, by JavaScript name. One that moved to an extension
+ * (`renameMembers`) is none: the class body has the member of the class above it.
+ */
+function memberSignatures(type: IRType, env: EmitContext): Map<string, MemberSignature[]> {
+  const signatures = new Map<string, MemberSignature[]>();
+  const target = heritageTarget(type, env);
+  const ir = target?.facet.ir;
+  if (!ir || (ir.kind !== IRDeclKind.Class && ir.kind !== IRDeclKind.Interface)) return signatures;
+  const declaration = ir as IRClass | IRInterface;
+  const raw = !type.genericArgs?.length && declaration.typeParams.length > 0;
+  const base = { ...env, scope: new Map(env.scope) };
+  const context = raw
+    ? withRawSubstitution(base, declaration.typeParams)
+    : withSubstitution(base, declaration.typeParams, type.genericArgs, env);
+  const add = (name: string, signature: MemberSignature) => {
+    signatures.set(name, [...(signatures.get(name) ?? []), signature]);
+  };
+  const { renamed } = factsOf(env.index);
+  // Deciding a type's heritage decides which of its members move.
+  parentsOf(declaration, context);
+  const own = (member: Member) => !member.isStatic && !isComputed(member) && !renamed.has(member);
+  for (const method of declaration.methods) {
+    if (own(method)) add(jsName(method), { method, context, entry: { member: method, kind: "method", context, owner: declaration } });
+  }
+  // A call signature next to members becomes a `call` method (§3.8): the first one is the one that is bound.
+  const call = declaration.kind === IRDeclKind.Interface ? (declaration as IRInterface).callSignatures[0] : undefined;
+  if (call && !signatures.has("call")) {
+    const asMethod = { name: "call", isStatic: false, typeParams: call.typeParams, parameters: call.parameters, returnType: call.returnType };
+    add("call", { method: asMethod as unknown as IRMethod, context });
+  }
+  for (const property of declaration.properties) {
+    if (own(property)) add(jsName(property), { type: property.isOptional ? { ...property.type, isNullable: true } : property.type, context });
+  }
+  for (const getter of declaration.getAccessors) if (own(getter)) add(jsName(getter), { type: getter.type, context });
+  for (const [name, entries] of inheritedMembers(declaration, context)) {
+    for (const entry of entries) {
+      if (entry.viaShape || entry.kind === "setter" || renamed.has(entry.member)) continue;
+      const member = entry.member as IRMethod & IRProperties & IRGetAccessor;
+      if (entry.kind === "method") add(name, { method: member, context: entry.context, entry });
+      else add(name, { type: entry.kind === "property" && (member as IRProperties).isOptional ? { ...member.type, isNullable: true } : member.type, context: entry.context });
     }
   }
-  for (const type of implementsTypes) {
-    const target = heritageTarget(type, context);
-    if (implementable(type, context) && (!isConcreteClass || target)) {
-      heritage.implementsClauses.push(emitType(type, context));
-      if (target && isConcreteClass) {
-        heritage.implemented.push(target.facet.ir as IRInterface | IRClass);
+  return signatures;
+}
+
+/** The positions a method accepts, a rest parameter counting as REST_ARITY, and how many are required. */
+function methodShape(method: IRMethod): { positions: IRParameter[]; required: number } {
+  const positions: IRParameter[] = [];
+  for (const parameter of method.parameters) {
+    if (parameter.isRest) for (let i = 0; i < REST_ARITY; i++) positions.push(parameter);
+    else positions.push(parameter);
+  }
+  return { positions, required: method.parameters.filter((p) => !p.isOptional && !p.isRest).length };
+}
+
+/** Whether signature `a` is provably a subtype of `b`: what a Dart override of `b` may be. */
+function signatureWithin(a: MemberSignature, b: MemberSignature): boolean {
+  if (a.method && b.method) {
+    if (a.method === b.method) return true;
+    if (a.method.typeParams.length !== b.method.typeParams.length) return false;
+    const left = methodShape(a.method);
+    const right = methodShape(b.method);
+    if (left.positions.length < right.positions.length || left.required > right.required) return false;
+    if (!provableSubtype(a.method.returnType, a.context, b.method.returnType, b.context)) return false;
+    return right.positions.every((parameter, index) =>
+      provableSubtype(parameter.type, b.context, left.positions[index].type, a.context),
+    );
+  }
+  if (a.type && b.type) return provableSubtype(a.type, a.context, b.type, b.context);
+  return false;
+}
+
+/** A member name two sets of supertypes declare with signatures neither one's is within (Dart needs one that is). */
+function signatureConflict(
+  kept: ReadonlyMap<string, readonly MemberSignature[]>,
+  candidate: ReadonlyMap<string, readonly MemberSignature[]>,
+  own: ReadonlySet<string>,
+): string | undefined {
+  for (const [name, mine] of candidate) {
+    const theirs = kept.get(name);
+    if (!theirs || own.has(name)) continue;
+    for (const a of mine) {
+      for (const b of theirs) {
+        if (!signatureWithin(a, b) && !signatureWithin(b, a)) return name;
       }
-    } else {
-      heritage.dropped.push(`implements ${originalOf(type)}`);
     }
+  }
+  return undefined;
+}
+
+/**
+ * A method two sets of supertypes have with type parameters that differ in number or in bounds: Dart wants an override
+ * to match each, so no declaration of the type's own can satisfy both (RC2-010).
+ */
+function genericsClash(
+  kept: ReadonlyMap<string, readonly MemberSignature[]>,
+  candidate: ReadonlyMap<string, readonly MemberSignature[]>,
+  context: EmitContext,
+): string | undefined {
+  const generic = (signatures: readonly MemberSignature[]) => signatures.some((signature) => signature.method?.typeParams.length);
+  const rootOf = (name: string, signatures: readonly MemberSignature[]) =>
+    genericsRoot(name, signatures.flatMap((signature) => (signature.entry ? [signature.entry] : [])), context);
+  for (const [name, mine] of candidate) {
+    const theirs = kept.get(name);
+    if (!theirs || (!generic(mine) && !generic(theirs))) continue;
+    const [a, b] = [rootOf(name, theirs), rootOf(name, mine)];
+    if (!a || !b || a.member === b.member) continue;
+    const names = (a.member as IRMethod).typeParams;
+    if (names.length !== (b.member as IRMethod).typeParams.length) return name;
+    const scoped = withTypeParams(context, names);
+    const bounds = emittedBounds(b, names, scoped);
+    if (emittedBounds(a, names, scoped).some((bound, index) => !sameBound(bound, bounds[index]))) return name;
+  }
+  return undefined;
+}
+
+/**
+ * The instance members of the Dart SDK classes a heritage clause can name, by kind: a TypeScript supertype
+ * whose members include one of these of the other kind cannot be implemented beside it. `dart:html`'s
+ * `EventTarget` has a getter `on` where DOM-style emitters have a method.
+ */
+const HOST_MEMBER_KINDS: Readonly<Record<string, Readonly<Record<string, MemberKind>>>> = {
+  EventTarget: { on: "accessor", addEventListener: "method", removeEventListener: "method", dispatchEvent: "method" },
+};
+
+function hostKinds(type: IRType, context: EmitContext): Map<string, Set<MemberKind>> | undefined {
+  if (heritageTarget(type, context)) return undefined;
+  const identity =
+    type.host ?? (type.reference?.resolvedFQN ? context.index.augmentedHost(type.reference.resolvedFQN) : undefined);
+  const table = identity ? HOST_MEMBER_KINDS[identity.qualifiedName] : undefined;
+  return table ? new Map(Object.entries(table).map(([name, kind]) => [name, new Set<MemberKind>([kind])])) : undefined;
+}
+
+function decideHeritage(declaration: IRClass | IRInterface, fqn: string, requester: EmitContext): KeptHeritage {
+  const env = heritageEnvironment(declaration, fqn, requester);
+  const isClass = declaration.kind === IRDeclKind.Class;
+  const kept: KeptHeritage = { implementsTypes: [], shapes: new Set(), expanded: new Set(), dropped: [], leftOut: [], renamedMembers: [] };
+  const shapes = kept.shapes as Set<IRType>;
+  const expanded = kept.expanded as Set<IRType>;
+  const kinds = ownKinds(declaration);
+  const inheritedKinds = new Map<string, Set<MemberKind>>();
+  const instantiated = new Map<string, string>();
+  const keptSignatures = new Map<string, MemberSignature[]>();
+  const ownNames = new Set(ownKinds(declaration).keys());
+  const ownName = dartName(declaration);
+  let extendsFqn: string | undefined;
+  const seenClauses = new Set<string>();
+
+  const absorb = (type: IRType): void => {
+    inheritedKindsOf(type, env, inheritedKinds);
+    for (const [name, set] of inheritedKinds) {
+      // A member of the other kind than the `extends` class has moves to the type's extension (`renameMembers`): what
+      // its class body has is the superclass's.
+      const own = kinds.get(name) ?? new Set<MemberKind>();
+      const moves = type === kept.extendsType && ![...own].some((kind) => set.has(kind));
+      if (moves) ownNames.delete(name);
+      kinds.set(name, new Set([...(moves ? [] : own), ...set]));
+    }
+    const ancestry = new Map<string, string>();
+    genericAncestry(type, env, ancestry);
+    for (const [key, args] of ancestry) if (!instantiated.has(key)) instantiated.set(key, args);
+    for (const [name, found] of memberSignatures(type, env)) {
+      keptSignatures.set(name, [...(keptSignatures.get(name) ?? []), ...found]);
+    }
+  };
+
+  const cycle = (): Omit<LeftOut, "text"> => ({
+    code: "HERITAGE_CYCLE",
+    detail: `it already has ${ownName} among its supertypes; Dart forbids a type implementing itself`,
+  });
+
+  const refusal = (type: IRType, target: ReturnType<typeof heritageTarget>): Omit<LeftOut, "text"> | undefined => {
+    const reaches = target ? reachesDeclared(target.fqn, fqn, env) : false;
+    const sameName = emitType(type, env).replace(/<.*$/s, "") === ownName;
+    if (reaches || sameName) {
+      return cycle();
+    }
+    if (target && extendsFqn === target.fqn) {
+      return { code: "HERITAGE_DUPLICATE", detail: `it is the class ${ownName} extends; Dart forbids naming one class in both clauses` };
+    }
+    const ancestry = new Map<string, string>();
+    genericAncestry(type, env, ancestry);
+    for (const [key, args] of ancestry) {
+      const had = instantiated.get(key);
+      if (had !== undefined && had !== args) {
+        return { code: "HERITAGE_GENERIC_CONFLICT", detail: "another supertype reaches the same generic type with other type arguments, which Dart forbids" };
+      }
+    }
+    const host = hostKinds(type, env);
+    const hostClash = host ? kindConflict(kinds, host) : undefined;
+    if (hostClash !== undefined) {
+      return { code: "HERITAGE_KIND_CONFLICT", detail: `member ${hostClash} is a method in one and a property or accessor in the other, which Dart forbids` };
+    }
+    const ir = target?.facet.ir;
+    if (ir && (ir.kind === IRDeclKind.Class || ir.kind === IRDeclKind.Interface)) {
+      const brought = new Map<string, Set<MemberKind>>();
+      inheritedKindsOf(type, env, brought);
+      const clash = kindConflict(kinds, brought);
+      if (clash !== undefined) {
+        return { code: "HERITAGE_KIND_CONFLICT", detail: `member ${clash} is a method in one and a property or accessor in the other, which Dart forbids` };
+      }
+      const signatures = memberSignatures(type, env);
+      const generics = genericsClash(keptSignatures, signatures, env);
+      if (generics !== undefined) {
+        return { code: "HERITAGE_MEMBER_CONFLICT", detail: `method ${generics} has other type parameters or bounds in it than in another supertype, and a Dart override must match both` };
+      }
+      const unlike = signatureConflict(keptSignatures, signatures, ownNames);
+      if (unlike !== undefined) {
+        return { code: "HERITAGE_MEMBER_CONFLICT", detail: `member ${unlike} has signatures in it and in another supertype that Dart cannot unify without a redeclaration` };
+      }
+    }
+    return undefined;
+  };
+
+  const admit = (type: IRType, via: "extends" | "implements" | "shape", written: IRType = type): void => {
+    const target = heritageTarget(type, env);
+    if (via === "extends" && isClass && target?.facet.ir.kind === IRDeclKind.Class && !kept.extendsType) {
+      if (superclassReaches(target.fqn, fqn, env)) {
+        kept.leftOut.push({ ...cycle(), text: `extends ${originalOf(written)}` });
+        return;
+      }
+      kept.extendsType = type;
+      if (type !== written) expanded.add(type);
+      extendsFqn = target.fqn;
+      absorb(type);
+      return;
+    }
+    // A concrete class cannot implement `List` without its members; an abstract class or interface can (D-48 rule 2).
+    const concreteArray =
+      isArrayHeritage(type, env) &&
+      ((isClass && !(declaration as IRClass).isAbstract) || clashesWithList(declaration, env));
+    if (concreteArray || !(implementable(type, env) && (!isClass || target))) {
+      kept.dropped.push(`${via === "extends" ? "extends" : "implements"} ${originalOf(written)}`);
+      return;
+    }
+    const refused = refusal(type, target);
+    if (refused) {
+      kept.leftOut.push({ ...refused, text: `${via === "extends" ? "extends" : "implements"} ${originalOf(written)}` });
+      return;
+    }
+    const key = emitType(type, env);
+    if (seenClauses.has(key)) return;
+    seenClauses.add(key);
+    kept.implementsTypes.push(type);
+    if (type !== written) expanded.add(type);
+    if (via === "shape") shapes.add(type);
+    absorb(type);
+  };
+
+  if (isClass) {
+    const cls = declaration as IRClass;
+    for (const type of cls.extends ? expandHeritage(cls.extends, env) : []) admit(type, "extends", cls.extends);
+    for (const written of cls.implements) for (const type of expandHeritage(written, env)) admit(type, "implements", written);
+  } else {
+    for (const written of (declaration as IRInterface).extends ?? []) {
+      for (const type of expandHeritage(written, env)) admit(type, "extends", written);
+    }
+  }
+  for (const edge of structuralConformances(declaration, env)) {
+    const shape = heritageTarget(edge, env);
+    if (shape && !shapeEdgeCompiles(declaration, shape.facet.ir as IRInterface, env)) {
+      kept.leftOut.push({
+        code: "HERITAGE_SHAPE_DROPPED",
+        text: `structurally ${originalOf(edge)}`,
+        detail: "a writable member differs in optionality from the shape's, and the class that declares it cannot take a covariant setter; Dart would reject the override",
+      });
+      continue;
+    }
+    admit(edge, "shape");
+  }
+  renameMembers(declaration, inheritedKinds, requester.index, kept);
+  return kept;
+}
+
+/**
+ * The `extends` class cannot be left out: a member of this type that is the other kind than the class has under that
+ * name is the type's own, in its extension, under a name of its own. What decides is what the class inherits in Dart,
+ * so an overload already numbered `m_1` stays as it is, and the name given is one no member of the type or of its
+ * supertypes has: Dart would find that member and never the extension's (RC2-012). For the same reason an overload
+ * `m_1` below a member that is really called `m_1` takes another name.
+ */
+function renameMembers(
+  declaration: IRClass | IRInterface,
+  inherited: ReadonlyMap<string, ReadonlySet<MemberKind>>,
+  index: EmitContext["index"],
+  kept: KeptHeritage,
+): void {
+  const { renamed } = factsOf(index);
+  const members: [Member, MemberKind][] = [
+    ...declaration.methods.map((method): [Member, MemberKind] => [method, "method"]),
+    ...[...declaration.properties, ...declaration.getAccessors, ...declaration.setAccessors].map((member): [Member, MemberKind] => [member, "accessor"]),
+  ];
+  const clashes = ([member, kind]: [Member, MemberKind]) => {
+    const have = inClassBody(member, index) ? inherited.get(jsName(member)) : undefined;
+    return have !== undefined && !have.has(kind);
+  };
+  const hidden = (member: Member) =>
+    !member.isStatic && !isComputed(member) && !inClassBody(member, index) && inherited.has(dartName(member));
+  const reserved = (member: Member) => !member.isStatic && dartName(member) === "dynamic";
+  const moving = members.filter((entry) => clashes(entry) || hidden(entry[0]) || reserved(entry[0]));
+  if (moving.length === 0) return;
+  const taken = new Set(inherited.keys());
+  for (const entry of members) if (!moving.includes(entry)) taken.add(memberName(entry[0], index));
+  // A getter and its setter are one name.
+  const names = new Map<string, string>();
+  for (const [member] of moving) {
+    const name = dartName(member);
+    let free = names.get(name);
+    if (free === undefined) {
+      free = `JS$${name}`;
+      for (let suffix = 2; taken.has(free); suffix++) free = `JS$${name}_${suffix}`;
+      taken.add(free);
+      names.set(name, free);
+    }
+    renamed.set(member, free);
+    if (!reserved(member) && !kept.renamedMembers.some((entry) => entry.renamed === free)) kept.renamedMembers.push({ name, renamed: free, ...(inherited.has(jsName(member)) && jsName(member) === name ? {} : { hidden: true }) });
+  }
+}
+
+/**
+ * Whether a structural-conformance edge (`E-43`) can compile (D-48 rule 5). The class keeps the edge
+ * and a `covariant` setter carries a writable member whose optionality differs from the shape's, but
+ * only a setter that is declared in a class with `covariant` for it. An edge whose differing
+ * member is declared by a superclass that does not carry it is kept only when no member differs.
+ */
+function shapeEdgeCompiles(declaration: IRClass | IRInterface, shape: IRInterface, context: EmitContext): boolean {
+  const provided = providedProperties(declaration, context);
+  const required = providedProperties(shape, context);
+  for (const [name, member] of required) {
+    if (member.readonly) continue;
+    const own = provided.get(name);
+    if (!own) continue;
+    if (own.optional === member.optional && emitType(own.type, own.context) === emitType(member.type, member.context)) continue;
+    // The concrete setter is the nearest declaration in the superclass chain.
+    const owner = setterOwner(declaration, name, context);
+    if (!owner) return false;
+    if (owner === declaration) continue;
+    // A superclass writes `covariant` on its setter when anything above it has a member of that name.
+    if (!inheritedNames(owner, context).has(name)) return false;
+  }
+  return true;
+}
+
+/** The nearest class, from `declaration` up its `extends` chain, that declares a writable member `name`. */
+function setterOwner(declaration: IRClass | IRInterface, name: string, context: EmitContext): IRClass | IRInterface | undefined {
+  const seen = new Set<IRClass | IRInterface>();
+  let owner: IRClass | IRInterface | undefined = declaration;
+  while (owner && !seen.has(owner)) {
+    seen.add(owner);
+    const current: IRClass | IRInterface = owner;
+    if (
+      current.properties.some((p) => !p.isStatic && !p.isReadonly && jsName(p) === name) ||
+      current.setAccessors.some((setter) => !setter.isStatic && jsName(setter) === name)
+    ) {
+      return current;
+    }
+    owner = superclassOf(current, context);
+  }
+  return undefined;
+}
+
+function superclassOf(declaration: IRClass | IRInterface, context: EmitContext): IRClass | undefined {
+  if (declaration.kind !== IRDeclKind.Class) return undefined;
+  const extendsType = keptHeritage(declaration, context).extendsType;
+  const ir = extendsType ? heritageTarget(extendsType, context)?.facet.ir : undefined;
+  return ir?.kind === IRDeclKind.Class ? (ir as IRClass) : undefined;
+}
+
+/** The instance names the kept supertypes of a declaration bring, transitively. */
+function inheritedNames(declaration: IRClass | IRInterface, context: EmitContext): Set<string> {
+  const names = new Set<string>();
+  const seen = new Set<IRClass | IRInterface>([declaration]);
+  const visit = (owner: IRClass | IRInterface) => {
+    for (const parent of parentsOf(owner, context)) {
+      const ir = heritageTarget(parent, context)?.facet.ir;
+      if (!ir || (ir.kind !== IRDeclKind.Class && ir.kind !== IRDeclKind.Interface)) continue;
+      const parentIR = ir as IRClass | IRInterface;
+      if (seen.has(parentIR)) continue;
+      seen.add(parentIR);
+      for (const key of ownKinds(parentIR).keys()) names.add(key);
+      visit(parentIR);
+    }
+  };
+  visit(declaration);
+  return names;
+}
+
+/** What a heritage type is rendered as: the clauses, the project types a class must restate, and what was left out. */
+function renderHeritage(kept: KeptHeritage, context: EmitContext, isConcreteClass: boolean): Heritage {
+  const heritage: Heritage = {
+    implementsClauses: [],
+    dropped: kept.dropped,
+    implemented: [],
+    leftOut: kept.leftOut,
+    renamedMembers: kept.renamedMembers,
+  };
+  if (kept.extendsType) heritage.extendsClause = emitType(kept.extendsType, context);
+  for (const type of kept.implementsTypes) {
+    heritage.implementsClauses.push(emitType(type, context));
+    const target = heritageTarget(type, context);
+    if (target && isConcreteClass) heritage.implemented.push(target.facet.ir as IRInterface | IRClass);
   }
   heritage.implementsClauses = [...new Set(heritage.implementsClauses)];
   return heritage;
@@ -1188,9 +2275,52 @@ function heritageText(heritage: Heritage): string {
 }
 
 function droppedHeritageComment(heritage: Heritage): string[] {
-  return heritage.dropped.length > 0
-    ? commentLines("//", `Heritage with no Dart class to inherit from: ${heritage.dropped.join(", ")}`)
-    : [];
+  const group = (code: LeftOutCode, sentence: string): string[] => {
+    const texts = heritage.leftOut.filter((entry) => entry.code === code).map((entry) => entry.text);
+    return texts.length > 0 ? commentLines("//", `${sentence}: ${texts.join(", ")}`) : [];
+  };
+  const renames = (hidden: boolean, reason: string): string[] => {
+    const entries = heritage.renamedMembers.filter((entry) => (entry.hidden ?? false) === hidden);
+    return entries.length > 0
+      ? commentLines("//", `Members renamed, ${reason}: ${entries.map((entry) => `${entry.name} is ${entry.renamed}`).join(", ")}`)
+      : [];
+  };
+  return [
+    ...(heritage.dropped.length > 0
+      ? commentLines("//", `Heritage with no Dart class to inherit from: ${heritage.dropped.join(", ")}`)
+      : []),
+    ...group("HERITAGE_KIND_CONFLICT", "Heritage left out, a member is a method in one and a property in the other"),
+    ...group("HERITAGE_MEMBER_CONFLICT", "Heritage left out, a member it shares with another supertype has signatures Dart cannot unify"),
+    ...group("HERITAGE_CYCLE", "Heritage left out, it already has this type among its supertypes"),
+    ...group("HERITAGE_GENERIC_CONFLICT", "Heritage left out, another supertype reaches the same generic type with other type arguments"),
+    ...group("HERITAGE_DUPLICATE", "Heritage left out, it is the class this type extends"),
+    ...group("HERITAGE_SHAPE_DROPPED", "Structural conformance left out, a writable member differs in optionality and cannot take `covariant`"),
+    ...renames(false, "the class this type extends has them as the other kind"),
+    ...renames(true, "a supertype has other members of their names"),
+  ];
+}
+
+/** The diagnostics for what a declaration's heritage lost: lowered to no Dart class, or forbidden by Dart. */
+function heritageDiagnostics(name: string, heritage: Heritage): EmitDiagnostic[] {
+  return [
+    ...heritage.dropped.map((text) => ({
+      code: "HERITAGE_DROPPED" as const,
+      name,
+      message: `${name}: ${text} has no Dart class to inherit from`,
+    })),
+    ...heritage.leftOut.map((entry) => ({
+      code: entry.code,
+      name,
+      message: `${name}: ${entry.text} left out; ${entry.detail}`,
+    })),
+    ...heritage.renamedMembers.map((entry) => ({
+      code: "MEMBER_KIND_CONFLICT" as const,
+      name,
+      message: entry.hidden
+        ? `${name}: member ${entry.name} is emitted as ${entry.renamed}; a supertype of ${name} has another member named ${entry.name}, which would hide it`
+        : `${name}: member ${entry.name} is emitted as ${entry.renamed}; the class ${name} extends has ${entry.name} as the other kind (a method against a property), which Dart forbids`,
+    })),
+  ];
 }
 
 /** Instance member keys a declaration (and its project supertypes) provides. */
@@ -1213,11 +2343,7 @@ function instanceMemberKeys(
   add(declaration.methods);
   add(declaration.getAccessors);
   add(declaration.setAccessors);
-  const parents =
-    declaration.kind === IRDeclKind.Class
-      ? [declaration.extends, ...declaration.implements].filter((t): t is IRType => !!t)
-      : declaration.extends;
-  for (const parent of parents) {
+  for (const parent of parentsOf(declaration, context)) {
     const target = heritageTarget(parent, context);
     if (!target) continue;
     const ir = target.facet.ir;
@@ -1230,11 +2356,58 @@ function instanceMemberKeys(
   return keys;
 }
 
-function parentsOf(declaration: IRClass | IRInterface): IRType[] {
-  return declaration.kind === IRDeclKind.Class
-    ? [declaration.extends, ...declaration.implements].filter((t): t is IRType => !!t)
-    : declaration.extends;
+/** The Dart names a class or interface declares for its members, statics included. */
+export function declaredMemberNames(declaration: { kind: string }, index: EmitContext["index"]): ReadonlySet<string> {
+  const names = new Set<string>();
+  if (declaration.kind !== IRDeclKind.Class && declaration.kind !== IRDeclKind.Interface) return names;
+  const owner = declaration as IRClass | IRInterface;
+  for (const group of [owner.properties, owner.methods, owner.getAccessors, owner.setAccessors]) {
+    for (const member of group) names.add(memberName(member, index));
+  }
+  return names;
 }
+
+/** The supertypes a declaration has in Dart (`keptHeritage`): the `extends` class, then what it implements. */
+function parentsOf(declaration: IRClass | IRInterface, context: EmitContext): IRType[] {
+  const kept = keptHeritage(declaration, context);
+  return kept.extendsType ? [kept.extendsType, ...kept.implementsTypes] : kept.implementsTypes;
+}
+
+/** What TypeScript wrote, with aliases and `Partial`/`Required`/`Readonly` resolved, before any edge is left out. */
+function declaredParents(declaration: IRClass | IRInterface, context: EmitContext): IRType[] {
+  const written =
+    declaration.kind === IRDeclKind.Class
+      ? [declaration.extends, ...declaration.implements].filter((t): t is IRType => !!t)
+      : declaration.extends ?? [];
+  return written.flatMap((type) => expandHeritage(type, context));
+}
+
+/**
+ * A supertype written as a type alias is the class or interface the alias names, and `Partial`, `Required`
+ * and `Readonly` of a class or interface are that class or interface, as Dart writes them (D-48 rule 6).
+ * An alias of an intersection keeps its handling: it is not a Dart class, so it is left out.
+ */
+function expandHeritage(type: IRType, context: EmitContext, seen = new Set<string>()): IRType[] {
+  const identity =
+    type.host ?? (type.reference?.resolvedFQN ? context.index.augmentedHost(type.reference.resolvedFQN) : undefined);
+  if (identity && WRAPPERS.has(identity.qualifiedName) && type.genericArgs?.[0]) {
+    return expandHeritage(type.genericArgs[0], context, seen);
+  }
+  const target = heritageTarget(type, context);
+  if (!target || target.facet.ir.kind !== IRDeclKind.TypeAlias || seen.has(target.fqn)) return [type];
+  const alias = target.facet.ir as IRTypeAlias;
+  const map = new Map<string, IRType>();
+  target.typeParams.forEach((parameter, index) => {
+    const arg = type.genericArgs?.[index] ?? parameter.default;
+    if (arg) map.set(parameter.name, arg);
+  });
+  const body = substituteTypeParameters(alias.type, map);
+  if (body.kind !== TypeKind.TypeReference) return [type];
+  const expanded = expandHeritage(body, context, new Set([...seen, target.fqn]));
+  return expanded.length > 0 ? expanded : [type];
+}
+
+const WRAPPERS: ReadonlySet<string> = new Set(["Partial", "Required", "Readonly"]);
 
 /**
  * Inherited JavaScript member names (for `covariant`) and every member Dart
@@ -1246,20 +2419,42 @@ function inheritedMembers(
 ): Map<string, InheritedMember[]> {
   const result = new Map<string, InheritedMember[]>();
   const seen = new Set<IRClass | IRInterface>([declaration]);
-  const visit = (owner: IRClass | IRInterface, ownerContext: EmitContext) => {
-    for (const parent of parentsOf(owner)) {
+  const visit = (owner: IRClass | IRInterface, ownerContext: EmitContext, viaShape: boolean, viaExpansion = false) => {
+    const { shapes, expanded } = keptHeritage(owner, ownerContext);
+    for (const parent of parentsOf(owner, ownerContext)) {
       const target = heritageTarget(parent, ownerContext);
       const ir = target?.facet.ir;
       if (!ir || (ir.kind !== IRDeclKind.Class && ir.kind !== IRDeclKind.Interface)) continue;
       const parentIR = ir as IRClass | IRInterface;
       if (seen.has(parentIR)) continue;
       seen.add(parentIR);
-      const parentContext = withSubstitution(
+      const throughShape = viaShape || shapes.has(parent);
+      const throughExpansion = viaExpansion || expanded.has(parent);
+      const raw = !parent.genericArgs?.length && parentIR.typeParams.length > 0;
+      const substituted = withSubstitution(
         { ...ownerContext, scope: new Map(ownerContext.scope) },
         parentIR.typeParams,
         parent.genericArgs,
         ownerContext,
       );
+      // The members are seen as the parent wrote them: its parameters keep the bounds it declared (a clause it
+      // wrote is widened, or not, on those), and what this view finds is not a diagnostic of the type emitting.
+      const bounds = new Map(substituted.bounds);
+      for (const parameter of parentIR.typeParams) {
+        if (parameter.constraint) bounds.set(parameter.name, parameter);
+        else bounds.delete(parameter.name);
+      }
+      const parentContext: EmitContext = { ...substituted, bounds, notes: undefined };
+      // A clause written without type arguments is raw in Dart: bounds, not the TypeScript defaults the view above
+      // fills in (D-48 rule 6). Members are checked against both views, and written in the raw one only where the
+      // other would not be valid, so output that compiles today keeps its text.
+      const rawContext: EmitContext | undefined = raw
+        ? {
+            ...withRawSubstitution({ ...ownerContext, scope: new Map(ownerContext.scope) }, parentIR.typeParams),
+            bounds,
+            notes: undefined,
+          }
+        : undefined;
       const add = (
         members: readonly (IRProperties | IRMethod | IRGetAccessor | IRSetAccessor)[],
         kind: InheritedMember["kind"],
@@ -1267,7 +2462,15 @@ function inheritedMembers(
         for (const member of members) {
           if (member.isStatic) continue;
           const chain = result.get(jsName(member)) ?? [];
-          chain.push({ member, kind, context: parentContext });
+          chain.push({
+            member,
+            kind,
+            context: parentContext,
+            owner: parentIR,
+            ...(rawContext ? { rawContext } : {}),
+            ...(throughShape ? { viaShape: true } : {}),
+            ...(throughExpansion ? { viaExpansion: true } : {}),
+          });
           result.set(jsName(member), chain);
         }
       };
@@ -1275,10 +2478,10 @@ function inheritedMembers(
       add(parentIR.methods, "method");
       add(parentIR.getAccessors, "getter");
       add(parentIR.setAccessors, "setter");
-      visit(parentIR, parentContext);
+      visit(parentIR, parentContext, throughShape, throughExpansion);
     }
   };
-  visit(declaration, context);
+  visit(declaration, context, false);
   return result;
 }
 
@@ -1286,7 +2489,7 @@ function memberContext(
   declaration: IRClass | IRInterface,
   context: EmitContext,
 ): { context: EmitContext; inherited: Map<string, InheritedMember[]> } {
-  const shadowed = instanceMemberKeys(declaration, context, new Set(), dartName, true);
+  const shadowed = instanceMemberKeys(declaration, context, new Set(), (member) => memberName(member, context.index), true);
   return {
     context: { ...context, shadowed },
     inherited: inheritedMembers(declaration, context),
@@ -1521,12 +2724,8 @@ export function emitClass(
   const inner = withTypeParams(context, declaration.typeParams);
   const typeParams = emitTypeParams(declaration.typeParams, inner);
   const typeArgs = typeArguments(declaration.typeParams);
-  const heritage = computeHeritage(
-    declaration.extends ? [declaration.extends] : [],
-    [...declaration.implements, ...structuralConformances(declaration, inner)],
-    inner,
-    true,
-  );
+  factsOf(context.index).fqns.set(declaration, context.currentFQN ?? "");
+  const heritage = renderHeritage(keptHeritage(declaration, context), inner, true);
 
   const sink: MemberSink = { body: [], extension: [], topLevel: [] };
   const scoped = memberContext(declaration, inner);
@@ -1593,90 +2792,7 @@ export function emitClass(
   emitMembers(declaration, sink, options);
 
   if (heritage.implemented.length > 0) {
-    // A concrete Dart class must restate what it `implements`. Members the
-    // class declares, or inherits through `extends`, are already present.
-    // Keyed by role: a declared getter does not supply the setter an
-    // implemented property requires.
-    const provided = new Set<string>();
-    const provide = (owner: IRClass | IRInterface) => {
-      for (const property of owner.properties) {
-        if (property.isStatic) continue;
-        provided.add(`get:${jsName(property)}`);
-        if (!property.isReadonly) provided.add(`set:${jsName(property)}`);
-      }
-      for (const method of owner.methods) if (!method.isStatic) provided.add(`method:${jsName(method)}`);
-      for (const getter of owner.getAccessors) if (!getter.isStatic) provided.add(`get:${jsName(getter)}`);
-      for (const setter of owner.setAccessors) if (!setter.isStatic) provided.add(`set:${jsName(setter)}`);
-    };
-    provide(declaration);
-    let superclass = declaration.extends ? heritageTarget(declaration.extends, inner) : undefined;
-    const seenSuper = new Set<string>();
-    while (superclass?.facet.ir.kind === IRDeclKind.Class && !seenSuper.has(superclass.fqn)) {
-      seenSuper.add(superclass.fqn);
-      const superIR = superclass.facet.ir as IRClass;
-      provide(superIR);
-      // A superclass restates what it implements, so those count as provided.
-      for (const parent of superIR.implements) {
-        const implemented = heritageTarget(parent, inner)?.facet.ir;
-        if (implemented && (implemented.kind === IRDeclKind.Interface || implemented.kind === IRDeclKind.Class)) {
-          provideDeep(implemented as IRClass | IRInterface, provide, inner);
-        }
-      }
-      superclass = superIR.extends ? heritageTarget(superIR.extends, inner) : undefined;
-    }
-    for (const [key, chain] of options.inherited) {
-      // The nearest declaration of each role: a getter and a setter of the
-      // same name are separate chain entries.
-      const roles = new Map<InheritedMember["kind"], InheritedMember>();
-      for (const entry of chain) if (!roles.has(entry.kind)) roles.set(entry.kind, entry);
-      for (const inherited of roles.values()) {
-      if (isComputed(inherited.member)) continue;
-      const restated: MemberOptions = {
-        ...options,
-        context: { ...inherited.context, shadowed: scoped.context.shadowed },
-        inherited: new Map(),
-      };
-      const set: MemberSet = { properties: [], methods: [], getAccessors: [], setAccessors: [] };
-      if (inherited.kind === "property") {
-        const property = inherited.member as IRProperties;
-        const needGet = !provided.has(`get:${key}`);
-        const needSet = !property.isReadonly && !provided.has(`set:${key}`);
-        if (needGet && needSet) set.properties = [property];
-        else if (needGet) set.properties = [{ ...property, isReadonly: true }];
-        else if (needSet) {
-          set.setAccessors = [{
-            name: property.name,
-            ...(property.dartName ? { dartName: property.dartName } : {}),
-            ...(property.jsName ? { jsName: property.jsName } : {}),
-            parameter: {
-              name: "value",
-              type: property.isOptional ? { ...property.type, isNullable: true } : property.type,
-              isOptional: false,
-              isRest: false,
-            },
-            isStatic: false,
-            isAbstract: false,
-          }];
-        }
-      }
-      if (inherited.kind === "method" && !provided.has(`method:${key}`)) {
-        set.methods = [inherited.member as IRMethod];
-      }
-      if (inherited.kind === "getter" && !provided.has(`get:${key}`)) {
-        set.getAccessors = [inherited.member as IRGetAccessor];
-      }
-      if (inherited.kind === "setter" && !provided.has(`set:${key}`)) {
-        set.setAccessors = [inherited.member as IRSetAccessor];
-      }
-      emitMembers(set, sink, restated);
-      provide({
-        properties: set.properties,
-        methods: set.methods,
-        getAccessors: set.getAccessors,
-        setAccessors: set.setAccessors,
-      } as unknown as IRClass);
-      }
-    }
+    restateRequired(declaration, inner, scoped.context, options, sink);
   }
   emitIndexSignatures(declaration.indexSignatures, sink, inner);
 
@@ -1695,19 +2811,172 @@ export function emitClass(
       ? [`${abstract ? "abstract " : ""}class ${name}${typeParams}${heritageText(heritage)} {}`]
       : [`${abstract ? "abstract " : ""}class ${name}${typeParams}${heritageText(heritage)} {`, ...sink.body, "}"]),
   ];
-  appendExtension(lines, name, typeParams, typeArgs, sink.extension);
+  appendExtension(lines, name, typeParams, typeArgs, sink.extension, context);
   lines.push(...sink.topLevel);
   return {
     lines,
     diagnostics: [
-      ...heritage.dropped.map((text) => ({
-        code: "HERITAGE_DROPPED" as const,
-        name,
-        message: `${name}: ${text} has no Dart class to inherit from`,
-      })),
+      ...heritageDiagnostics(name, heritage),
       ...diagnostics,
       ...(true ? nativeConflict(path, name) : []),
     ],
+  };
+}
+
+/**
+ * What a Dart class must restate because a supertype it implements requires it (D-48 rule 9). Members the
+ * class declares under their own names, or inherits through `extends`, are already there; a member emitted
+ * under another Dart name (an overload's `m_1`, a renamed `JS$m`) provides nothing under the plain name. Keyed
+ * by role: a declared getter does not supply the setter an implemented property requires, and a nearer
+ * read-only member does not hide the setter a farther writable one requires.
+ */
+function restateRequired(
+  declaration: IRClass,
+  inner: EmitContext,
+  scoped: EmitContext,
+  options: MemberOptions,
+  sink: MemberSink,
+): void {
+  // Keyed by the Dart name each member is emitted under: an overload's `subscribe_1` does not provide `subscribe`.
+  const provided = new Set<string>();
+  const provide = (owner: IRClass | IRInterface) => {
+    const own = (member: IRBindingName & { isStatic?: boolean }) => !member.isStatic;
+    for (const property of owner.properties) {
+      if (!own(property)) continue;
+      provided.add(`get:${memberName(property, options.context.index)}`);
+      if (!property.isReadonly) provided.add(`set:${memberName(property, options.context.index)}`);
+    }
+    for (const method of owner.methods) if (own(method)) provided.add(`method:${memberName(method, options.context.index)}`);
+    for (const getter of owner.getAccessors) if (own(getter)) provided.add(`get:${memberName(getter, options.context.index)}`);
+    for (const setter of owner.setAccessors) if (own(setter)) provided.add(`set:${memberName(setter, options.context.index)}`);
+  };
+  provide(declaration);
+  for (const name of sink.partners ?? []) provided.add(`set:${name}`);
+  const superclasses = new Set<IRClass | IRInterface>();
+  for (let superclass = superclassOf(declaration, inner); superclass && !superclasses.has(superclass); superclass = superclassOf(superclass, inner)) {
+    superclasses.add(superclass);
+    provide(superclass);
+    // A superclass restates what it implements, so those count as provided.
+    for (const parent of keptHeritage(superclass, inner).implementsTypes) {
+      const implemented = heritageTarget(parent, inner)?.facet.ir;
+      if (implemented && (implemented.kind === IRDeclKind.Interface || implemented.kind === IRDeclKind.Class)) {
+        provideDeep(implemented as IRClass | IRInterface, provide, inner);
+      }
+    }
+  }
+  for (const [key, chain] of options.inherited) {
+    // One decision per Dart name: an overloaded superclass method emitted as `fire_1` leaves a supertype's `fire` required.
+    const byName = new Map<string, InheritedMember[]>();
+    for (const entry of chain) {
+      if (entry.viaShape || isComputed(entry.member)) continue;
+      const name = memberName(entry.member, options.context.index);
+      byName.set(name, [...(byName.get(name) ?? []), entry]);
+    }
+    for (const live of byName.values()) {
+      const getFrom = live.find((entry) => entry.kind === "property" || entry.kind === "getter");
+      const setFrom = live.find(
+        (entry) => (entry.kind === "property" && !(entry.member as IRProperties).isReadonly) || entry.kind === "setter",
+      );
+      const methodFrom = live.find((entry) => entry.kind === "method");
+      const restatedFor = (entry: InheritedMember): MemberOptions => {
+        // Written through the raw view only where the default one is not a subtype of it (a raw clause is `dynamic` where
+        // TypeScript's default is `null`).
+        const wanted = inheritedValueType(entry);
+        const useRaw =
+          entry.rawContext !== undefined &&
+          wanted !== undefined &&
+          emitType(wanted, entry.context) !== emitType(wanted, entry.rawContext) &&
+          !provableSubtype(wanted, entry.context, wanted, entry.rawContext);
+        return {
+          ...options,
+          context: { ...(useRaw ? entry.rawContext! : entry.context), shadowed: scoped.shadowed },
+          inherited: new Map(),
+          // Restated as the supertype has it in the output, which is not always as it declares it (RC2-010).
+          genericsFrom: entry.kind === "method" ? genericsRoot(key, chain, inner) : undefined,
+        };
+      };
+      const emitSet = (entry: InheritedMember, set: Partial<MemberSet>) => {
+        const members: MemberSet = { properties: [], methods: [], getAccessors: [], setAccessors: [], ...set };
+        emitMembers(members, sink, restatedFor(entry));
+        provide(members as unknown as IRClass);
+      };
+      const named = (entry: InheritedMember) => memberName(entry.member, options.context.index);
+      const needGet = getFrom !== undefined && !provided.has(`get:${named(getFrom)}`);
+      const needSet = setFrom !== undefined && !provided.has(`set:${named(setFrom)}`);
+      if (needGet && needSet && getFrom === setFrom && getFrom.kind === "property") {
+        emitSet(getFrom, { properties: [getFrom.member as IRProperties] });
+      } else {
+        if (needGet) {
+          emitSet(
+            getFrom,
+            getFrom.kind === "property"
+              ? { properties: [{ ...(getFrom.member as IRProperties), isReadonly: true }] }
+              : { getAccessors: [getFrom.member as IRGetAccessor] },
+          );
+        }
+        if (needSet) {
+          const parameter = setterParameter(setFrom);
+          const member = setFrom.member;
+          emitSet(setFrom, {
+            setAccessors: [
+              {
+                name: member.name,
+                ...(member.dartName ? { dartName: member.dartName } : {}),
+                ...(member.jsName ? { jsName: member.jsName } : {}),
+                parameter,
+                isStatic: false,
+                isAbstract: false,
+              },
+            ],
+          });
+        }
+      }
+      if (methodFrom && !provided.has(`method:${named(methodFrom)}`) && !provided.has(`get:${named(methodFrom)}`) && !provided.has(`set:${named(methodFrom)}`)) {
+        emitSet(methodFrom, { methods: [methodFrom.member as IRMethod] });
+      }
+      // A concrete member a superclass supplies whose type Dart cannot relate to the member the supertype
+      // requires (a degraded or `dynamic` type) is restated with the supertype's type.
+      const fromSupertype = (entry: InheritedMember) => entry.owner !== declaration && !superclasses.has(entry.owner);
+      for (const required of [
+        live.find((entry) => (entry.kind === "property" || entry.kind === "getter") && fromSupertype(entry)),
+        live.find((entry) => entry.kind === "method" && fromSupertype(entry)),
+      ]) {
+        if (!required) continue;
+        const kinds = required.kind === "method" ? ["method"] : ["property", "getter"];
+        const supplier = live.find((entry) => superclasses.has(entry.owner) && kinds.includes(entry.kind));
+        const wanted = inheritedValueType(required);
+        const supplied = supplier ? inheritedValueType(supplier) : undefined;
+        if (!supplier || !wanted || !supplied) continue;
+        if (provableSubtype(supplied, supplier.context, wanted, required.context)) continue;
+        if (declaresOwn(declaration, key)) continue;
+        const retyped: MemberOptions = { ...restatedFor(required), inherited: options.inherited };
+        const members: MemberSet = { properties: [], methods: [], getAccessors: [], setAccessors: [] };
+        if (required.kind === "method") members.methods = [required.member as IRMethod];
+        else if (required.kind === "property") members.properties = [{ ...(required.member as IRProperties), isReadonly: true }];
+        else members.getAccessors = [required.member as IRGetAccessor];
+        emitMembers(members, sink, retyped);
+      }
+    }
+  }
+}
+
+/** Whether `declaration` itself declares an instance member `key` under its own Dart name (the override chain types it). */
+function declaresOwn(declaration: IRClass, key: string): boolean {
+  const named = (member: IRBindingName & { isStatic?: boolean }) => !member.isStatic && jsName(member) === key;
+  return [declaration.properties, declaration.methods, declaration.getAccessors, declaration.setAccessors].some((group) =>
+    group.some(named),
+  );
+}
+
+/** The parameter of a setter the chain offers, or the one a writable property implies. */
+function setterParameter(entry: InheritedMember): IRParameter {
+  if (entry.kind === "setter") return (entry.member as IRSetAccessor).parameter;
+  const property = entry.member as IRProperties;
+  return {
+    name: "value",
+    type: property.isOptional ? { ...property.type, isNullable: true } : property.type,
+    isOptional: false,
+    isRest: false,
   };
 }
 
@@ -1758,9 +3027,10 @@ function appendExtension(
   typeParams: string,
   typeArgs: string,
   members: string[],
+  context: EmitContext,
 ): void {
   if (members.length === 0) return;
-  lines.push(`extension ${name}Extension${typeParams} on ${name}${typeArgs} {`, ...members, "}");
+  lines.push(`extension ${companion(context, `${name}Extension`)}${typeParams} on ${name}${typeArgs} {`, ...members, "}");
 }
 
 interface BagField {
@@ -1794,7 +3064,7 @@ function propertyBag(
   const omitted: string[] = [];
   for (const property of declaration.properties) {
     if (property.isStatic) continue;
-    if (isComputed(property) || isRenamed(property)) {
+    if (isComputed(property) || isRenamed(property, context.index)) {
       omitted.push(property.name);
       continue;
     }
@@ -1865,12 +3135,8 @@ export function emitInterface(
   const segments = jsSegments(facet, context);
   const viaJsUtil = !isExpressiblePath(segments);
   const path = viaJsUtil ? typingPath(facet, context) : segments.join(".");
-  const heritage = computeHeritage(
-    declaration.extends,
-    structuralConformances(declaration, inner),
-    inner,
-    false,
-  );
+  factsOf(context.index).fqns.set(declaration, context.currentFQN ?? "");
+  const heritage = renderHeritage(keptHeritage(declaration, context), inner, false);
   const sink: MemberSink = { body: [], extension: [], topLevel: [] };
   const scoped = memberContext(declaration, inner);
 
@@ -1947,16 +3213,12 @@ export function emitInterface(
     ...header,
     ...(sink.body.length === 0 ? [`${opening} {}`] : [`${opening} {`, ...sink.body, "}"]),
   ];
-  appendExtension(lines, name, typeParams, typeArgs, sink.extension);
+  appendExtension(lines, name, typeParams, typeArgs, sink.extension, context);
   lines.push(...sink.topLevel);
   return {
     lines,
     diagnostics: [
-      ...heritage.dropped.map((text) => ({
-        code: "HERITAGE_DROPPED" as const,
-        name,
-        message: `${name}: ${text} has no Dart class to inherit from`,
-      })),
+      ...heritageDiagnostics(name, heritage),
       ...constructorDiagnostics,
       ...(constructible
         ? [{
@@ -2303,7 +3565,7 @@ type JsUtilCallable = Pick<IRMethod, "typeParams" | "parameters" | "returnType" 
 export function emitAugmentation(facet: SymbolFacet, context: EmitContext): EmittedDeclaration {
   const declaration = facet.ir as IRInterface | IRClass;
   const mapped = sdkMapping(declaration.hostAugmentation!)!;
-  const name = `${dartName(declaration)}Augment`;
+  const name = companion(context, `${dartName(declaration)}Augment`);
   const diagnostics: EmitDiagnostic[] = [];
   // Where the extended type comes from, for messages: `Window (dart:html)`, or
   // the `JSDate` the backend generates.
@@ -2605,17 +3867,17 @@ export function emitEnum(facet: SymbolFacet, context: EmitContext): EmittedDecla
 
   const owner: MemberSink = { body: [], extension: [], topLevel };
   for (const member of declaration.members) {
-    if (isRenamed(member) || viaJsUtil) {
+    if (isRenamed(member, context.index) || viaJsUtil) {
       if (!viaJsUtil && isPathSegment(jsName(member))) {
         topLevel.push(
           jsAnnotation(`${path}.${jsName(member)}`),
-          `external ${valueType} get ${name}_${dartName(member)};`,
+          `external ${valueType} get ${companion(context, `${name}_${dartName(member)}`)};`,
         );
         continue;
       }
       // A key that is not a path segment (`light-blue`, `16`, `a.b`), or any member of an enum whose own path is
       // not an `@JS` path: read through the enum object (HD-26, HD-27).
-      const accessor = `${name}_${dartName(member)}`;
+      const accessor = companion(context, `${name}_${dartName(member)}`);
       context.plan.declarePublic(accessor);
       const site = jsUtilSite(context, context, "", ownerObject(owner, { ownerDartName: name, ownerSegments: segments, context }));
       topLevel.push(...jsUtilGetter(site, accessor, member, undefined, valueType, {}));

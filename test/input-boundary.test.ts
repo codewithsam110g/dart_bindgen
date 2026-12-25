@@ -127,7 +127,7 @@ describe("syntax errors are generation failures (HD-13)", () => {
     const { root, path } = await project({ "semantic.d.ts": "export declare const a: Missing;\n" });
     const outDir = join(root, "out");
 
-    const report = await new Transpiler({ files: [path("semantic.d.ts")], outDir }).transpile();
+    const report = await new Transpiler({ files: [path("semantic.d.ts")], outDir, target: "package:js" }).transpile();
 
     expect(report.analysis.generation).toEqual([]);
     const dart = await readFile(join(outDir, "semantic.dart"), "utf8");
@@ -201,7 +201,7 @@ describe(".d.mts and .d.cts are declaration files (HD-04)", () => {
       "d.d.ts": 'import { C } from "./c";\nexport declare const d: C;\n',
       "c.d.mts": "export interface C { c: string }\n",
     });
-    const rendered = await new Transpiler({ files: [path("d.d.ts")], outDir: join(root, "out") }).render();
+    const rendered = await new Transpiler({ files: [path("d.d.ts")], outDir: join(root, "out"), target: "package:js" }).render();
     expect(rendered.analysis.resolution.unresolved.map((issue) => issue.specifier)).toEqual(["./c"]);
     expect([...rendered.files.values()][0].content).toContain("typedef C = dynamic;");
   });

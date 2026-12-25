@@ -1,6 +1,6 @@
-# dartify documentation
+# dart_bindgen documentation
 
-`docs/` is the **source of truth** for dartify's design. Code follows the docs. When they disagree, it is raised and
+`docs/` is the **source of truth** for dart_bindgen's design. Code follows the docs. When they disagree, it is raised and
 resolved, then the docs are updated first.
 
 Start here:
@@ -35,7 +35,7 @@ Reference data outside `docs/`:
 | `test/dart/baseline.json` | The exact accepted `dart analyze` census per fixture set (D-14) |
 | `def_files/synthetic/s5_emitter/README.md` | Multi-file emitter fixture matrix |
 
-Useful corpora in `def_files/` (1,729 `.d.ts` files, not shipped to npm):
+Useful corpora in `def_files/` (1,805 `.d.ts` files, not shipped to npm):
 
 | Path | Why |
 |---|---|

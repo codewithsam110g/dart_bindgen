@@ -5,7 +5,12 @@
  * refused with what dartify does instead.
  */
 
-import { DEFAULT_TARGET, isOutputTarget, OUTPUT_TARGETS, OutputTarget } from "./engine/emitter/targets";
+import { DEFAULT_TARGET, OUTPUT_TARGETS } from "./api/index";
+import type { OutputTarget } from "./api/index";
+
+function isOutputTarget(value: string): value is OutputTarget {
+  return (OUTPUT_TARGETS as readonly string[]).includes(value);
+}
 
 /** The parsed arguments this module reads (yargs' camel-cased names). */
 export interface ParsedArgs {
@@ -20,6 +25,7 @@ export interface ParsedArgs {
   dryRun?: boolean;
   watch?: boolean;
   jsRoot?: string;
+  rootIsDefault?: boolean;
   target?: string;
   skipFormatting?: boolean;
   generateHtml?: boolean;
@@ -39,6 +45,8 @@ export interface CliOptions {
   dryRun: boolean;
   watch: boolean;
   jsRoot?: string;
+  /** The root's value is the module's default export itself (`--root-is-default`, I-16). */
+  rootIsDefault: boolean;
   /** `--target`: the output format. */
   target: OutputTarget;
   /**
@@ -67,22 +75,22 @@ export const UNSUPPORTED_FLAGS = {
   generateHtml: {
     flag: "--generate-html",
     message:
-      "dartify never generates dart:html itself; browser types in your declarations map to dart:html types by identity, so remove the flag.",
+      "dart_bindgen never generates dart:html itself; browser types in your declarations map to dart:html types by identity, so remove the flag.",
   },
   renameConflictingTypes: {
     flag: "--rename-conflicting-types",
     message:
-      "dartify always gives colliding names distinct Dart names (a value that shares its name with a type is bound as JS$Name), so remove the flag.",
+      "dart_bindgen always gives colliding names distinct Dart names (a value that shares its name with a type is bound as JS$Name), so remove the flag.",
   },
   explicitStatic: {
     flag: "--explicit-static",
     message:
-      "dartify never assumes the members of a variable's anonymous type are static: the variable becomes a getter of an anonymous class, and only a constructor-typed variable ({ new (): T; ... }) contributes static members, so remove the flag.",
+      "dart_bindgen never assumes the members of a variable's anonymous type are static: the variable becomes a getter of an anonymous class, and only a constructor-typed variable ({ new (): T; ... }) contributes static members, so remove the flag.",
   },
   trustJsTypes: {
     flag: "--trust-js-types",
     message:
-      "dartify marks a declaration @anonymous exactly when no JavaScript value of that name exists (a type-only interface), so the flag has no equivalent; remove it.",
+      "dart_bindgen marks a declaration @anonymous exactly when no JavaScript value of that name exists (a type-only interface), so the flag has no equivalent; remove it.",
   },
 } as const;
 
@@ -137,6 +145,7 @@ export function resolveCliOptions(args: ParsedArgs): CliOptions {
     dryRun: args.dryRun ?? false,
     watch: args.watch ?? false,
     ...(args.jsRoot !== undefined ? { jsRoot: args.jsRoot } : {}),
+    rootIsDefault: args.rootIsDefault ?? false,
     target,
     toStdout,
   };

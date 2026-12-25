@@ -8,20 +8,28 @@ stops.
 
 **Prerequisites**
 
-- The release branch is merged to `main` by the user (D-18) and `main` is checked out clean.
+- A release pull request from `dev` is merged into `main` by the user (D-37) and `main` is checked out clean.
 - The full gate passes on that commit, including `pnpm test:stress` (`docs/process.md`).
 - `package.json` `version` and the CHANGELOG heading name the version; the CHANGELOG entry has its date.
 - `npm whoami` shows an account with publish rights to `dart_bindgen`.
 
 **Steps**
 
-1. Build and inspect what will ship: `pnpm build && npm pack --dry-run`. The tarball lists `dist/` (`cli.js` and its
-   chunks), `package.json`, `README.md`, `LICENSE` and nothing from `src/`, `test/` or `def_files/` (six files, about
-   450 kB unpacked, at `1.0.0`).
+1. Build and inspect what will ship: `pnpm build && npm pack --dry-run`. The tarball lists `dist/` (`cli.js`, the two
+   library entries `index.js` and `node.js`, their declarations and shared chunks), `package.json`, `README.md`,
+   `LICENSE` and nothing from `src/`, `test/` or `def_files/` (14 files, about 780 kB unpacked, for `2.0.0`).
 2. Smoke-test the packed tarball outside the repository:
    ```sh
    npm pack && mkdir -p /tmp/dbg && cd /tmp/dbg && npm init -y && npm install <repo>/dart_bindgen-<version>.tgz
    npx dart_bindgen -d <repo>/def_files/h3/h3.d.ts -o out && ls out
+   # The library, through both entries: prints `true [ 'h3.dart' ]` and writes api-out/h3.dart.
+   node --input-type=module -e '
+     import { generate } from "dart_bindgen";
+     import { createNodeFileSystem, toCorePath, writeFiles } from "dart_bindgen/node";
+     const inputs = [toCorePath("<repo>/def_files/h3/h3.d.ts")];
+     const result = await generate({ fileSystem: createNodeFileSystem(), inputs });
+     console.log(result.ok, result.files.map((file) => file.path));
+     await writeFiles(result.files, "api-out");'
    ```
 3. *External.* Publish to the `next` dist-tag first, so `npm install dart_bindgen` keeps resolving to the previous
    version: `npm publish --tag next`.

@@ -1,8 +1,8 @@
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
-import { dirname, join } from "path";
+import { dirname, join, sep } from "path";
 import { afterEach, describe, expect, test } from "vitest";
-import { collectInputs } from "../src/cliInputs";
+import { collectInputs } from "../src/api/inputs";
 import {
   CliUsageError,
   ParsedArgs,
@@ -34,6 +34,11 @@ async function files(names: string[], directories: string[] = []): Promise<strin
 
 const names = (root: string, selection: { files: string[] }) =>
   selection.files.map((file) => file.slice(root.length + 1)).sort();
+
+// Notices and errors name files the way the CLI displays them: native
+// separators on Windows (I-13). The assertions read them in the core's `/`
+// form, whatever the platform.
+const coreSpelling = (text: string) => text.split(sep).join("/");
 
 describe("explicit inputs", () => {
   test("a missing file beside a valid one is an error naming it", async () => {
@@ -131,7 +136,7 @@ describe(".d.mts and .d.cts inputs", () => {
     const selection = await collectInputs(["lib/*.d.{ts,mts,cts}"], root);
     expect(selection.errors).toEqual([]);
     expect(names(root, selection)).toEqual(["lib/x.d.ts", "lib/y.d.mts"]);
-    expect(selection.notices.sort()).toEqual([
+    expect(selection.notices.sort().map(coreSpelling)).toEqual([
       "Skipping lib/x.d.cts: lib/x.d.ts describes the same API",
       "Skipping lib/x.d.mts: lib/x.d.ts describes the same API",
     ]);
@@ -211,7 +216,7 @@ describe("invocation shapes (HD-14)", () => {
     expect(error).toBeInstanceOf(CliUsageError);
     const { messages } = error as CliUsageError;
     expect(messages).toHaveLength(1);
-    expect(messages[0]).toMatch(new RegExp(`^${flag} is not supported: dartify `));
+    expect(messages[0]).toMatch(new RegExp(`^${flag} is not supported: dart_bindgen `));
     expect(messages[0]).not.toContain("\n");
   });
 

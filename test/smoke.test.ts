@@ -36,6 +36,9 @@ describe("smoke", () => {
       const result = await Transpiler.transpileFromString(source, {
         fileName: relPath,
         debug: false,
+        // The snapshots are the package:js shape: named explicitly so the
+        // default target cannot change them (D-27).
+        target: "package:js",
       });
 
       expect(result.content).toMatchSnapshot();

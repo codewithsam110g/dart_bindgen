@@ -1,4 +1,5 @@
 import * as ts from "ts-morph";
+import { Nullish } from "@ir/type";
 
 /**
  * Keyword predicates shared by the union and intersection handlers.
@@ -35,4 +36,18 @@ export function isNever(node: ts.TypeNode): boolean {
 
 export function isVoid(node: ts.TypeNode): boolean {
   return node.getKind() === ts.SyntaxKind.VoidKeyword;
+}
+
+/** What two parts of a type add between them. */
+export function combineNullish(a: Nullish | undefined, b: Nullish | undefined): Nullish | undefined {
+  if (a === undefined || a === b) return b;
+  return b === undefined ? a : "both";
+}
+
+/** What the written members of a union add to the others. */
+export function nullishOf(nodes: readonly ts.TypeNode[]): Nullish | undefined {
+  return nodes
+    .filter(isNullOrUndefined)
+    .map((node): Nullish => (node.getKind() === ts.SyntaxKind.UndefinedKeyword ? "undefined" : "null"))
+    .reduce<Nullish | undefined>(combineNullish, undefined);
 }

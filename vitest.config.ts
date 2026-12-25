@@ -23,6 +23,9 @@ export default defineConfig({
     // Parallel execution for faster testing. Vitest 4 removed `poolOptions`;
     // workers are parallel by default, so only the pool kind stays.
     pool: "threads",
+    // Several suites hold a whole TypeScript program each, so a worker per core fills a developer's memory. CI
+    // runners do nothing else.
+    ...(process.env.CI ? {} : { maxWorkers: "33%" }),
 
     // Test timeout for large files (scaled under `pnpm test:coverage`, where v8
     // instrumentation runs several times slower on CI runners).

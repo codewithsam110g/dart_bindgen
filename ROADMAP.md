@@ -1,9 +1,9 @@
 # Roadmap
 
-**`1.0.0` (`package:js`) and `1.1.0` / `1.1.1` (`--target js_interop`) are
-shipped on `main` and npm.** The full compiler rebuild, hardening gate
-(HG-1–HG-8 + release audit `03-release-62f9beb`), and `dart:js_interop` +
-`package:web` backend are live.
+**`1.0.0` (`package:js`), `1.1.0` / `1.1.1` (`--target js_interop`) and `2.0.0`
+(the library API, with `dart:js_interop` as the default) are the releases so
+far.** The compiler rebuild, both backends and every hardening round
+(HG-1–HG-12, audits 01 to 05) are on `main`.
 
 The engineering detail lives in [`docs/`](docs/README.md): milestone status in
 [`docs/roadmap.md`](docs/roadmap.md), decisions in
@@ -45,6 +45,21 @@ Measured results:
 | watch | rebuild after an edit (`pnpm bench`, HD-09): leaf edits 14–109 ms, three.js `Vector3.d.ts` core edit 0.12–0.73 s |
 
 ---
+
+The measurements above are from `1.0.0`; current figures are in the
+[README](README.md#measured-results) and [`docs/process.md`](docs/process.md).
+
+## v2.0.0 (complete)
+
+- **A library.** `dart_bindgen` (runs in Node and browsers) and
+  `dart_bindgen/node`; the CLI is their consumer (D-40).
+- **`dart:js_interop` is the default output**; `--target package:js` keeps the
+  js_facade_gen shape (D-43).
+- **Both outputs compile on 26 real npm packages** (D-44).
+- **Exports match TypeScript's**, checked on random programs (D-66).
+- **Release audit, hardening round and closing audit** before publishing.
+
+After it: a public watch session API (`2.1.0`), which the CLI's `-w` moves onto.
 
 ## v1.0.0 hardening (complete)
 

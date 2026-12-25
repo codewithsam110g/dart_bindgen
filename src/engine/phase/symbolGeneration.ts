@@ -7,7 +7,7 @@ import {
   SymbolType,
 } from "@/symbol";
 import * as parser from "@parser/index";
-import { TranspileException } from "@/transpiler";
+import { TranspileException } from "@/errors";
 import { SymbolTable } from "@/symbol/table";
 import { ModuleExportRecord, ModuleExportTable } from "@/symbol/exports";
 import { IRDeclarationUnion } from "@ir/declaration";
@@ -77,10 +77,10 @@ export interface StatementCacheEntry {
   tokens: Set<string>;
   /** Names the statement declares. */
   declared: Set<string>;
-  /** Whether other statements can read this one's types through `typeof`. */
-  valueLike: boolean;
-  /** Names this statement reads as values (`typeof X`; any name in an enum). */
-  valueTokens: Set<string>;
+  /** Whether it is an import or an alias, whose change moves what names mean. */
+  rebinds: boolean;
+  /** See `statementReadsChecker`: such a statement is never replayed. */
+  readsChecker: boolean;
 }
 
 /** Keyed by statement position-independent identity (see `statementKey`). */
@@ -147,20 +147,46 @@ function declaredNamesOf(statement: ts.Statement, into = new Set<string>()): Set
   return into;
 }
 
-/** Statements whose *types* other statements can read through `typeof`. */
-function isValueLike(statement: ts.Statement): boolean {
+/** Statements that give a name a meaning declared elsewhere. */
+function rebinds(statement: ts.Statement): boolean {
+  return ts.Node.isImportDeclaration(statement) || ts.Node.isImportEqualsDeclaration(statement);
+}
+
+/** A literal is its own type: the checker answers it without reading a declaration. */
+function isLiteral(node: ts.ts.Expression): boolean {
+  if (ts.ts.isPrefixUnaryExpression(node)) return isLiteral(node.operand);
   return (
-    ts.Node.isVariableStatement(statement) ||
-    ts.Node.isEnumDeclaration(statement) ||
-    ts.Node.isModuleDeclaration(statement) ||
-    ts.Node.isClassDeclaration(statement)
+    ts.ts.isLiteralExpression(node) ||
+    node.kind === ts.ts.SyntaxKind.TrueKeyword ||
+    node.kind === ts.ts.SyntaxKind.FalseKeyword ||
+    node.kind === ts.ts.SyntaxKind.NullKeyword
   );
 }
 
-function valueTokensOf(statement: ts.Statement): Set<string> {
-  const text = statement.getFullText();
-  if (ts.Node.isEnumDeclaration(statement)) return new Set(text.match(IDENTIFIER) ?? []);
-  return new Set([...text.matchAll(/\btypeof\s+([A-Za-z_$][\w$]*)/g)].map((match) => match[1]));
+/**
+ * Whether parsing this statement asks the type checker what *another*
+ * declaration's type or value is: `typeof x`, the reduction of an
+ * intersection, the type of a declaration taken from its initializer (D-53)
+ * and a computed enum value. The answer can change while the statement's text
+ * does not, through any chain of declarations, so a watch session neither
+ * replays such a statement nor keeps a file holding one when a file it reads
+ * changed (D-16). References by name are not this: the linker binds them.
+ */
+export function statementReadsChecker(statement: ts.Statement): boolean {
+  const visit = (node: ts.ts.Node): true | undefined => {
+    if (ts.ts.isTypeQueryNode(node) || ts.ts.isIntersectionTypeNode(node)) return true;
+    if (
+      (ts.ts.isVariableDeclaration(node) || ts.ts.isPropertyDeclaration(node) || ts.ts.isParameter(node)) &&
+      node.type === undefined &&
+      node.initializer !== undefined &&
+      !isLiteral(node.initializer)
+    ) {
+      return true;
+    }
+    if (ts.ts.isEnumMember(node) && node.initializer !== undefined && !isLiteral(node.initializer)) return true;
+    return ts.ts.forEachChild(node, visit);
+  };
+  return visit(statement.compilerNode) === true;
 }
 
 /** Shifts every source location in a cloned statement output by `delta`. */
@@ -297,24 +323,24 @@ class SymbolGenerator {
       return `${this.fileIsModule ? "m" : "s"}\u0000${column}\u0000${overload}\u0000${statement.getFullText()}`;
     });
     // Binding: a name declared before but not now (or now but not before)
-    // can change what any statement mentioning it binds to. Values: a
-    // changed variable/enum/namespace/class can change what `typeof` reads.
+    // can change what any statement mentioning it binds to. So can an import
+    // or an alias that changed while keeping its names (`from "./b"` to
+    // `from "./c"`), so every name a changed one mentions counts.
     const used = new Set<string>();
     const newDeclared = new Set<string>();
-    const changedValues = new Set<string>();
+    const touched = new Set<string>();
     keys.forEach((key, index) => {
       const statement = statements[index];
       const names = declaredNamesOf(statement);
       names.forEach((name) => newDeclared.add(name));
       if (cache.has(key) && !used.has(key)) used.add(key);
-      else if (isValueLike(statement)) names.forEach((name) => changedValues.add(name));
+      else if (rebinds(statement)) names.forEach((name) => touched.add(name));
     });
     const oldDeclared = new Set<string>();
     for (const [key, entry] of cache) {
       entry.declared.forEach((name) => oldDeclared.add(name));
-      if (!used.has(key) && entry.valueLike) entry.declared.forEach((name) => changedValues.add(name));
+      if (!used.has(key) && entry.rebinds) entry.declared.forEach((name) => touched.add(name));
     }
-    const touched = new Set<string>();
     for (const name of newDeclared) if (!oldDeclared.has(name)) touched.add(name);
     for (const name of oldDeclared) if (!newDeclared.has(name)) touched.add(name);
 
@@ -325,8 +351,8 @@ class SymbolGenerator {
       const reusable =
         entry !== undefined &&
         !next.has(key) &&
-        ![...touched].some((name) => entry.tokens.has(name)) &&
-        ![...changedValues].some((name) => entry.valueTokens.has(name));
+        !entry.readsChecker &&
+        ![...touched].some((name) => entry.tokens.has(name));
       if (reusable) {
         this.replay(entry, statement, filePath, errors);
         next.set(key, entry);
@@ -363,8 +389,8 @@ class SymbolGenerator {
         line: lineOf(statement).line,
         tokens: new Set(statement.getFullText().match(IDENTIFIER) ?? []),
         declared,
-        valueLike: isValueLike(statement),
-        valueTokens: valueTokensOf(statement),
+        rebinds: rebinds(statement),
+        readsChecker: statementReadsChecker(statement),
       });
     }
     cache.clear();

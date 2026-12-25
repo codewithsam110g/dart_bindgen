@@ -40,6 +40,9 @@ export interface IRHostTypeIdentity {
   qualifiedName: string;
 }
 
+/** What a union adds to its other members: `null`, `undefined` or both. */
+export type Nullish = "null" | "undefined" | "both";
+
 /**
  * IR structure for TypeScript .d.ts types to generate Dart bindings
  */
@@ -50,6 +53,13 @@ export interface IRType extends IRNode {
 
   // Nullability for Dart null safety
   isNullable: boolean;
+  /**
+   * Which of the two made it nullable, where the source says. Dart has one
+   * `null` for both; TypeScript's merging rule tells them apart (D-60).
+   */
+  nullish?: Nullish;
+  /** `readonly T[]`, `readonly [A, B]`: lost in Dart, but another type to TypeScript (D-60). */
+  isReadonlyArray?: boolean;
   isOptional?: boolean;
   isRestParameter?: boolean;
 
@@ -107,6 +117,11 @@ export interface IRType extends IRNode {
    * refer to itself.
    */
   aliasName?: string;
+  /**
+   * The file whose typedef section declares `aliasName` (D-48 rule 8): a type another library borrows (a default
+   * type argument, an override's padded parameter) imports the typedef from there.
+   */
+  aliasFile?: string;
 
   /** Present on non-stdlib, non-type-parameter reference use sites. */
   reference?: IRReferenceTarget;
@@ -153,6 +168,15 @@ export enum UnsupportedReason {
   TypePredicate = "typePredicate",
   /** `typeof x` */
   TypeQuery = "typeQuery",
+  /**
+   * A declaration written with an initializer instead of a type annotation
+   * (`readonly canBundle = true;`, `declare const LIMIT = 10;`), whose
+   * checker-given type has no Dart representation yet (`I-04`). Not a
+   * `SyntaxKind` classification: the construct is legal declaration syntax,
+   * the inferred type is what has no mapping — the same standing `TypeQuery`
+   * has for a `typeof` the checker cannot resolve to a primitive.
+   */
+  Inferred = "inferred",
   /** `import("mod").T` */
   ImportType = "importType",
   /** `new () => T` — a constructor signature used as a type. */

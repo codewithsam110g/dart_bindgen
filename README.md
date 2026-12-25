@@ -1,8 +1,8 @@
 # Dart Bindgen
 
 A TypeScript declaration (`.d.ts`) to Dart JS-interop binding generator. It emits
-both `dart:js_interop` bindings (`--target js_interop`, with `package:web` and
-`dart2wasm` support) and `package:js` bindings (the default, a drop-in
+both `dart:js_interop` bindings (the default, with `package:web` and
+`dart2wasm` support) and `package:js` bindings (a drop-in
 replacement for the archived `js_facade_gen`), from the same TypeScript compiler
 pipeline and IR.
 
@@ -13,30 +13,70 @@ pipeline and IR.
 ```bash
 npm install -g dart_bindgen
 
-# Modern dart:js_interop + package:web output (dart2js and dart2wasm)
-dart_bindgen -d "types/**/*.d.ts" -o ./generated --target js_interop
-
-# Default package:js output (drop-in replacement for js_facade_gen)
+# Default dart:js_interop + package:web output (dart2js and dart2wasm)
 dart_bindgen -d "types/**/*.d.ts" -o ./generated
+
+# package:js output (drop-in replacement for js_facade_gen)
+dart_bindgen -d "types/**/*.d.ts" -o ./generated --target package:js
 ```
 
 ---
+
+## Upgrading to 2.0.0
+
+`2.0.0` changes the default output and some generated names. If you use
+`package:js` bindings, add `--target package:js`. If you use `dart:js_interop`
+bindings, regenerate them and update the calls listed below.
+
+- **The default output is `dart:js_interop`.** Without `--target`, the CLI and
+  `generate()` write `dart:js_interop` and `package:web` bindings. Pass
+  `--target package:js` (or `target: "package:js"`) for js_facade_gen-style
+  output.
+- **Generated names say `dart_bindgen`.** The shared support library is
+  `dart_bindgen_support.dart` (was `dartify_support.dart`). Regenerate into a
+  clean folder, or delete the old file.
+- **Overloads told apart by a string literal are named after it** in
+  `dart:js_interop` output: matter-js's `Events.on(object, "collisionStart",
+  callback)` is `on_collisionStart`, not `on_14`. Other overloads keep their
+  numbers, and `package:js` output keeps numbered names.
+- **Members that were `dynamic` or `JSAny?` are typed.** A member written with a
+  value instead of a type (`readonly canBundle = true;`) gets `bool`, `String`,
+  `num` or its enum.
+- **More of each library is reachable.** An interface and a class of the same
+  name are one type (pixi.js's `Container`), entry libraries export what their
+  typings re-export (chart.js's `Chart`), and konva's and jQuery's entry
+  libraries are written. Casts between `Container` and `Container_2`, or imports
+  of a deeper library to reach a class, can go.
+- **Re-exported classes bring their extension and statics.** Importing a class
+  through an index library now gives you all of its members.
+- **Packages behind a symlink are read once** (pnpm, `/tmp` on macOS). Their
+  dependency libraries no longer land under `private/...`, so imports of those
+  paths change.
+- **`package:js` output compiles** on all 26 tested packages (9 in `1.1.1`).
+  Where Dart leaves no other way, it leaves out a supertype or widens a type
+  argument, with a comment and a named diagnostic.
+- **New:** a typed library API (`dart_bindgen` and `dart_bindgen/node`),
+  `--root-is-default` for libraries whose global is their default export
+  (hls.js, konva), and the test suite runs on Windows.
+
+[CHANGELOG.md](CHANGELOG.md) lists every change.
 
 ## Two output targets, one compiler
 
 Both targets share symbol generation, semantic linking, declaration merging, and
 name allocation, and sit behind a single backend seam.
 
-- **`--target js_interop`** writes `dart:js_interop` extension types over
+- **`--target js_interop`** (the default when `--target` is omitted) writes
+  `dart:js_interop` extension types over
   `JSObject`, object-literal factories, `package:web` DOM types (`web: ^1.1.0`),
   `JSArray`, `JSPromise`, `JSFunction`, `JSSymbol`, and `dart:js_interop_unsafe`
   for non-identifier keys. Generated bindings compile under both `dart2js` and
   `dart2wasm` ([full comparison below](#dartjs_interop-output---target-js_interop)).
-- **`--target package:js`** (the default when `--target` is omitted) emits
-  `package:js` and `dart:html` bindings for existing codebases migrating off the
-  archived `js_facade_gen`. Those projects often depend on `package:js` outside
-  the generated files, so keeping `package:js` as the default lets them swap the
-  generator without rewriting the rest of the package first.
+- **`--target package:js`** emits `package:js` and `dart:html` bindings for
+  existing codebases migrating off the archived `js_facade_gen`. Those projects
+  often depend on `package:js` outside the generated files, so the target stays
+  supported: they can swap the generator without rewriting the rest of the
+  package first.
 
 ## Measured results
 
@@ -49,9 +89,9 @@ Measured on Dart SDK 3.13 (`package:js` 0.6.7 and `package:web` 1.1.2):
 | h3 (`h3.d.ts`) | `dart analyze`: 0 errors, 0 warnings in both targets; reproduces all 63 declarations of the `js_facade_gen` output shipped in h3 |
 | Leaflet (`leaflet.d.ts` + `geojson.d.ts`) | 0 errors, 0 warnings in both targets (was 239 issues) |
 | three.js (`Three.Core.d.ts`, 420 libraries) | 0 errors, 0 warnings in both targets (was 8,342 errors) |
-| `js_facade_gen` reference cases (90) | 67 parity, 16 deliberately improved, 2 differ, 5 out of scope, all analyzer-clean |
+| `js_facade_gen` reference cases (90) | 64 parity, 19 deliberately improved, 2 differ, 5 out of scope, all analyzer-clean |
 | End-to-end runtime suite (`h3-js`, `three`, `leaflet`) | Generated Dart programs match the real JavaScript libraries at runtime in both targets |
-| 1,729-file stress corpus | No throws, no returned errors, no emission-error markers |
+| 1,805-file stress corpus, both targets | No throws, no returned errors, no emission-error markers |
 
 On `package:js`, the only analyzer output on the gated corpora is the expected
 `dart:html` deprecation info. On `dart:js_interop`, analyzer output is empty.
@@ -85,10 +125,13 @@ On `package:js`, the only analyzer output on the gated corpora is the expected
   (`Foo(T x)`): a type parameter its return type does not tie to the class's is
   a documented typedef and a `CONSTRUCTOR_TYPE_PARAMETER_DEGRADED` diagnostic.
   Dart rejects the calls TypeScript rejects.
-- **Correct runtime dispatch.** Overloads keep exact signatures (`f_1`, `f_2`
-  bound to JavaScript `f`), overloaded constructors become named factories,
-  rest parameters reach JavaScript as separate arguments, enums cannot be
-  instantiated, const enums become compile-time constants.
+- **Correct runtime dispatch.** Overloads keep exact signatures, bound to
+  JavaScript `f`: `package:js` output names them `f_1`, `f_2`, and the default
+  `dart:js_interop` output names an overload TypeScript tells apart by a string
+  literal after that literal (`f_a`, `f_b`; `"mouse-down"` is `mouseDown`), the
+  rest keeping the numbered names; overloaded constructors become named
+  factories, rest parameters reach JavaScript as separate arguments, enums
+  cannot be instantiated, const enums become compile-time constants.
 - **Names, docs and file names say exactly what they say.** A quoted or
   numeric property name binds the key JavaScript uses (`"q\"t"` binds `q"t`,
   `"\x41"` binds `A`, `0x10` binds `"16"`, `1e3` binds `"1000"`); a doc comment
@@ -159,8 +202,11 @@ Options:
       --dry-run                   Show what would be processed without writing files
   -w, --watch                     Rebuild incrementally whenever an input changes
       --js-root <name>            Global that module libraries are reached through (e.g. THREE)
-      --target <format>           package:js (the default, js_facade_gen-compatible) or js_interop
-                                  (dart:js_interop with package:web)
+      --root-is-default           The --js-root global is the module's default export itself
+                                  (hls.js's window.Hls is the Hls class): export default binds
+                                  the root, not <root>.default
+      --target <format>           js_interop (the default, dart:js_interop with package:web) or
+                                  package:js (js_facade_gen-compatible)
   -h, --help                      Show help
       --version                   Show version number
 ```
@@ -181,8 +227,11 @@ dart_bindgen -d "types/**/*.d.ts" -o ./generated --watch
 # A module library loaded as a <script> global (three.js exposes THREE)
 dart_bindgen -d "node_modules/@types/three/index.d.ts" -o ./generated --js-root THREE
 
-# dart:js_interop bindings (extension types, package:web) instead of package:js
-dart_bindgen -d "types/**/*.d.ts" -o ./generated --target js_interop
+# A script build whose global is the default export itself (hls.js's window.Hls is the Hls class)
+dart_bindgen -d "node_modules/hls.js/dist/hls.d.ts" -o ./generated --js-root Hls --root-is-default
+
+# package:js bindings (the js_facade_gen shape) instead of the default dart:js_interop
+dart_bindgen -d "types/**/*.d.ts" -o ./generated --target package:js
 ```
 
 Libraries that declare `export as namespace X` (Leaflet's `L`) get that root
@@ -200,7 +249,11 @@ declaration happens to be written:
 
 - `export { Widget as Gadget } from "./widgets"` binds `R.Gadget`;
 - a default export of an input file binds `R.default`
-  (`export { default as Tool } from "./tool"` binds `R.Tool`);
+  (`export { default as Tool } from "./tool"` binds `R.Tool`) — unless
+  `--root-is-default` says the global is the default export itself (hls.js's
+  `window.Hls` is the class, konva's `window.Konva` the Konva object), which
+  the typings cannot show; then the default binds `R` and whatever sat under
+  it (a namespace's members) sits directly on `R`;
 - `export = fn` makes `fn` the root itself, so `declare namespace fn { … }`
   members bind `R.member` (the lodash shape), not `R.fn.member`;
 - `export * as ns from "./m"` adds `ns.` to the path (`R.ns.foo`);
@@ -250,7 +303,7 @@ as it does for a file (`export { hidden as shown }` declares `shown`).
 
 TypeScript merges a global declaration across files: `interface Settings` in
 two script files (or in a script file and a `declare global { … }` block) is one
-symbol. dartify makes it one Dart class, owned by the first declaring file in
+symbol. dart_bindgen makes it one Dart class, owned by the first declaring file in
 the run's file order (the inputs, then their dependencies, each sorted). The
 members of every part are merged by the same rules as parts in one file; the
 other files emit no partial class and import the owner where they use it. A
@@ -265,13 +318,15 @@ The same global declared identically in several script files
 (`declare var shared: number;`, one function signature) is one declaration to
 TypeScript and gets one binding, owned by the first file. "Identical" is the
 declarations' structure, parameter names included, not their source text.
-Declarations that differ keep today's behaviour: overloads become `f_1`, `f_2`,
-and a conflicting `declare var` stays visible as `UNSUPPORTED_DECLARATION_GROUP`.
+Declarations that differ keep today's behaviour: overloads become `f_1`, `f_2`
+(the `dart:js_interop` output instead names an overload TypeScript tells apart
+by a string literal after that literal, `f_a`, `f_b`), and a conflicting
+`declare var` stays visible as `UNSUPPORTED_DECLARATION_GROUP`.
 
 **Augmenting a lib type.** `interface Window { myProp: string }` or
 `interface Array<T> { second(): T }` in a script file or `declare global` does
 not declare a new type; it adds to the type TypeScript's lib already has. When
-dartify lowers that lib type to a Dart SDK type, the members become an
+dart_bindgen lowers that lib type to a Dart SDK type, the members become an
 extension on the SDK type, reached through `package:js/js_util.dart`, in the
 owning file's library, and every use of the lib type keeps the SDK type:
 
@@ -287,7 +342,7 @@ extension ArrayAugment<T> on List<T> {         // Array<T>; type parameters and 
 ```
 
 The lib types covered are those of `dart:html`, `dart:svg` and the other
-platform libraries dartify maps (`Window`, `Document`, `Float32Array`, …) and
+platform libraries dart_bindgen maps (`Window`, `Document`, `Float32Array`, …) and
 the core ones: `Array` and `ReadonlyArray` (`List`), `String`, `Number`
 (`num`), `Boolean` (`bool`), `Object` and `Function`. `Array<string>` written
 elsewhere stays a `List<String>`, never a project class. If the same file also
@@ -366,7 +421,7 @@ extension JSDateToDateTime on JSDate {
   The value side (`DateConstructor`, `typeof Date`) is not part of this binding.
 - **One class per program.** Every use of `Date` (plain, `Date | null`, in a
   list, a generic argument or an alias) is the same `JSDate`. In a run that
-  writes several libraries it lives once in `dartify_support.dart` and every
+  writes several libraries it lives once in `dart_bindgen_support.dart` and every
   library that uses it imports and re-exports it with its conversion; a single
   library states it inline. Your own `JSDate` is never captured: the generated
   class takes another name.
@@ -384,7 +439,9 @@ dependencies:
 ```
 
 The same input gives the same names and binds the same JavaScript keys as the
-`package:js` output; the shapes are those of `dart:js_interop`:
+`package:js` output — one deliberate exception: an overload TypeScript tells
+apart by a string literal is named after that literal below — and the shapes
+are those of `dart:js_interop`:
 
 ```dart
 @JS("Point")
@@ -409,7 +466,7 @@ extension type Options._(JSObject _$Options) implements JSObject {
 external JSPromise<JSArray<JSDate>> when(JSDate d);
 ```
 
-| TypeScript | `package:js` (default) | `js_interop` |
+| TypeScript | `package:js` | `js_interop` (default) |
 |---|---|---|
 | class, interface | `@JS() class`, `@anonymous` factory | `extension type … implements JSObject`, object-literal factory |
 | DOM types (`HTMLElement`) | `dart:html` | `package:web` |
@@ -420,11 +477,46 @@ external JSPromise<JSArray<JSDate>> when(JSDate d);
 | `Date` | `JSDate` class | `JSDate` extension type, same conversions |
 | non-identifier keys (`"data-id"`, `"a.b"`, `""`) | `js_util` (when `@JS` cannot spell them) | `dart:js_interop_unsafe` (`dart2wasm`-safe) |
 | a call signature | `call` on the class | `call` method through `Reflect.apply` |
+| overloads told apart by a string literal (`on(name: "a", …)`) | `on_1`, `on_2` | `on_a`, `on_b`; the rest keep `on_N` |
+
+**Overloads named by their distinguishing literal.** In an overload group —
+one owner, one JavaScript name: a top-level function, an instance or static
+method group — the first parameter position where two or more overloads have a
+single string-literal type names each overload whose parameter there is a
+single string literal after that literal, as a lowerCamelCase Dart identifier:
+matter-js's `Events.on(obj, "collisionStart", cb)` is `on_collisionStart`,
+`"mouse-down"` is `mouseDown`, `"pointer:up"` is `pointerUp`; a type alias
+resolves to the literal, a union of literals does not key. The JavaScript name
+bound is unchanged. Every other overload keeps its numbered name, and a key
+that is empty, not an identifier after conversion, a Dart reserved word, or
+would equal another name of the type (another literal's key, another member,
+an inherited or restated member) falls back to the numbered name; a subclass
+redeclaring the group gets the same names. `package:js` output keeps the
+numbered names for all of these.
+
+**Exported names come first.** A name your module exports in TypeScript leads to
+that export in the Dart library, in both outputs. Dart has no unexported
+top-level names, so where something else has the name too, it gives way:
+
+- a private interface or type alias that is identical to the exported one is not
+  written; signatures use the exported type;
+- any other private declaration is `Name$private`, with a comment that says
+  which file it is private to. You meet one only where a signature needs it;
+- a namespace's member is qualified (`Inner_Shape`), and a helper type or an
+  overload takes the next free number (`StringOrNum_2`);
+- a class and a function or variable of one name are `Point` and `JS$Point`
+  (`JS$Point_1` and so on for overloads).
+
+Without a clash every name stays as written. After each run the finished
+libraries are checked, and an exported name that does not lead to its
+declaration is reported as `EXPORT_NOT_REACHABLE`.
 
 What `dart:js_interop` rules out is never silent: a member named like an
 `Object` member (`toString`) binds as `JS$toString` (matching HD-28) and keeps
-its key; leading-underscore exports (`_helper`) become public `$`-prefixed names
-(`$helper` with `@JS("_helper")`); a static
+its key; an exported name with a leading underscore (`_helper`) is public as
+`JS$_helper` with `@JS("_helper")`, as in every version since `1.0.0` (its
+overloads are `$helper_1`, `$helper_2` here, and `JS$_helper_1`, `JS$_helper_2`
+in `package:js` output); a static
 that clashes with an inherited instance member is a top-level `Owner_name`
 binding; heritage on a JavaScript type with no extension type to implement is
 dropped with the `HERITAGE_DROPPED` diagnostic and a comment on the type; a
@@ -445,14 +537,14 @@ the js_interop libraries with the same expected output, alongside a live
 
 On 26 widely used npm packages (three.js, PixiJS, Chart.js, D3, MapLibre,
 OpenLayers, Tone.js, RxJS, Phaser, Cesium and others), the js_interop output of
-every one analyzes with no errors and compiles under dart2js; the package:js
-output, held to v1's, compiles for 9 of them. The run, its method and the
+every one analyzes with no errors and compiles under dart2js, and so does the
+`package:js` output of all 26 (9 of them compiled at `1.x`). The run, its method and the
 remaining warnings are in [docs/v2-real-packages.md](docs/v2-real-packages.md).
 
 ### What counts as input, and when a run fails
 
 The input is declaration files: `.d.ts`, `.d.mts` and `.d.cts` (each written
-as `<name>.dart`). dartify never reports success for input it did not
+as `<name>.dart`). dart_bindgen never reports success for input it did not
 understand.
 
 - **Every explicit path must be a readable declaration file.** A missing or
@@ -467,7 +559,7 @@ understand.
   file (for example `x.d.mts` and `x.d.cts` with no `x.d.ts`, or an explicitly
   named sibling) are an error naming both.
 - **Syntax errors fail the run.** A TypeScript syntax error in any file
-  dartify reads (inputs, and the files they import) is printed as
+  dart_bindgen reads (inputs, and the files they import) is printed as
   `path:line:column TSnnnn message`, one line per error; the run exits 1 and
   writes nothing, because the parser's error recovery would otherwise produce
   plausible but wrong bindings. Type-check errors do not fail the run: a name
@@ -478,26 +570,36 @@ understand.
   rebuild: syntax errors (nothing is written while one stands), warnings, the
   link summary and, with `-lv`, the detailed records. Each rebuild writes the
   same files a cold run would (`pnpm test:incremental`, `pnpm bench`). An edit
-  to a file few others import rebuilds in about 30–110 ms on the bundled
+  to a file few others import rebuilds in about 10–80 ms on the bundled
   corpora; an edit to a file most of three.js imports (`Vector3.d.ts`) takes
-  about 0.5–0.7 s, against 2.2–2.3 s for a cold build (`pnpm bench`, HD-09).
+  about 0.35 s, against about 0.95 s for a cold build (default output,
+  `pnpm bench`, measured for `2.0.0`, HD-09).
+- **Memory.** A cold build of all of three.js peaks at about 460 MB and works
+  with a 256 MB heap. `-w` on three.js holds about 220 MB of live data however
+  long it runs, but on a machine with much memory Node cleans up late and the
+  process can reach 1.2 GB. `NODE_OPTIONS=--max-old-space-size=384` keeps it at
+  about 550 MB; rebuilds then use about a third more CPU.
 
 ### Coming from js_facade_gen
 
+`2.0.0`'s default output is `dart:js_interop`. To get the `package:js` bindings
+this section is about, pass `--target package:js` (or `target: "package:js"`
+with `generate()`).
+
 The common invocation shapes work unchanged:
 
-| js_facade_gen | dartify |
+| js_facade_gen | dart_bindgen |
 |---|---|
 | `dart_js_facade_gen lib.d.ts` (Dart to stdout) | `dart_bindgen lib.d.ts`: positional inputs without `-o`/`--destination` print the single resulting library to stdout, everything else goes to stderr. A multi-library result is an error asking for `--destination`. |
 | `--destination=<dir>` | `--destination=<dir>` (the same as `-o`) |
 | `--base-path=<dir>` | `--base-path=<dir>`: output paths are relative to it; an input outside it is an error |
 | positional input files | positional inputs (the same as `-d`) |
-| `--skip-formatting` | accepted and ignored: dartify never runs a formatter |
-| `--generate-html`, `--rename-conflicting-types`, `--explicit-static`, `--trust-js-types` | exit 1 with a one-line message stating what dartify does instead: these flags changed js_facade_gen's output, so they are never silently ignored |
+| `--skip-formatting` | accepted and ignored: dart_bindgen never runs a formatter |
+| `--generate-html`, `--rename-conflicting-types`, `--explicit-static`, `--trust-js-types` | exit 1 with a one-line message stating what dart_bindgen does instead: these flags changed js_facade_gen's output, so they are never silently ignored |
 
 Unknown flags are rejected.
 
-**Where the generated Dart differs from js_facade_gen's.** dartify matches the
+**Where the generated Dart differs from js_facade_gen's.** dart_bindgen matches the
 reference tool where that serves users and departs from it on purpose where the
 reference is wrong at run time or less safe; each departure is recorded
 (`test/conformance/ledger.json`, or a decision for a design-level one):
@@ -508,8 +610,45 @@ reference is wrong at run time or less safe; each departure is recorded
   with `JSDate` at the interop boundary and converting with `toDateTime()` /
   `JSDate.fromDateTime` ([details](#the-javascript-date)).
 
+**What `2.0.0` changed in `package:js` output for real packages.** js_facade_gen
+output, and `package:js` output up to `1.1.1`, fails `dart analyze` on many
+real libraries (9 of 26 widely used npm packages compiled); from `2.0.0` all 26
+compile under dart2js with no analyzer error, and output that compiled before
+is byte-identical. The classes, members, parameters and names you call are the
+ones you called; the changes are where Dart's class rules forbid what
+TypeScript allows, each marked in the output with a comment and a diagnostic
+(`dart_bindgen -lv` lists them):
+
+- A **supertype is left out** when Dart cannot keep it: a method against a
+  property of one name (`HERITAGE_KIND_CONFLICT`), a type that would inherit
+  from itself (`HERITAGE_CYCLE`), one generic type with two sets of type
+  arguments (`HERITAGE_GENERIC_CONFLICT`), a class both extended and implemented
+  (`HERITAGE_DUPLICATE`), signatures Dart cannot unify
+  (`HERITAGE_MEMBER_CONFLICT`), and a structural-conformance edge its
+  superclass cannot carry `covariant` for (`HERITAGE_SHAPE_DROPPED`). Every
+  member keeps its name and signature, but a value of the type is no longer
+  assignable to the supertype that was left out.
+- A **type argument is the parameter's bound** where Dart cannot prove it is
+  within it (`BOUND_WIDENED`): `Container<string | number>` where the parameter
+  is bounded by a class is `Container<Bound /* TypeScript: string | number */>`.
+- A member whose name is the other kind in the class it extends is renamed
+  `JS$name` (`MEMBER_KIND_CONFLICT`), and an instance member named `dynamic` is
+  `JS$dynamic`.
+- An override takes every positional parameter of what it overrides, a rest
+  parameter counting as five optional ones, and a method that implements a
+  function-typed property keeps its own return type. Where a member's type is
+  not the one TypeScript declared (an optional member over a required one is
+  non-null, a parameter required in TypeScript is optional), a doc comment says
+  what TypeScript declared:
+  ``/// TypeScript: `width?: number`; non-null here because the overridden member `Parent.width` is.``
+- A class restates, under the plain name, a member of an interface it
+  implements that its overloads (`m_1`, `m_2`) do not provide; a getter below its
+  inherited setter's type gets a setter of the getter's type.
+- Import prefixes avoid Dart's built-in identifiers and a member or parameter
+  named like them where they are used; prefixes that compile keep their names.
+
 Constructors TypeScript forbids, constructor-only interfaces and assertion
-functions are not among js_facade_gen's reference cases; what dartify generates
+functions are not among js_facade_gen's reference cases; what dart_bindgen generates
 for them, and the other improvements, is described under "What the compiler
 handles beyond `js_facade_gen`".
 
@@ -543,6 +682,200 @@ Implementation code is out of scope.
 - **Unmapped lib augmentations:** augmenting a TypeScript lib type with no Dart
   SDK mapping (such as `Math`) emits a standalone merged class containing only
   the project's added members.
+- **Supertypes left out and type arguments widened:** where Dart's class rules
+  forbid what TypeScript allows (see "Coming from js_facade_gen"), a supertype is
+  left out or a type argument is its parameter's bound. Nothing a caller invokes
+  changes, but assigning such a value to the supertype that was left out is a
+  Dart type error; the diagnostics name each one.
+- **Platform classes with a clashing member:** only `EventTarget`'s members
+  (`on`, `addEventListener`, `removeEventListener`, `dispatchEvent`) are known
+  to the rule that leaves out a supertype whose member is the other kind; a type
+  that clashes with another `dart:html` class's members is not detected.
+
+## Use as a library
+
+Everything the command line does is also a typed library with two entry points,
+ESM only, with its own TypeScript declarations. New in `2.0.0`:
+
+| Import | Runs in | Provides |
+|---|---|---|
+| `dart_bindgen` | Node and browsers | `generate()`, `formatReport()`, an in-memory file system (`createMemoryFileSystem`), `linkPackage()`, TypeScript's standard library (`getStandardLibrary()`), and every type |
+| `dart_bindgen/node` | Node | the disk as a file system (`createNodeFileSystem`), input globbing (`collectInputs`), output writing (`writeFiles`), and the native-to-POSIX path conversion |
+
+The `dart_bindgen` entry imports no Node built-in, reads no `process`, never
+prints and has no working directory of its own, so the same bundle runs in a
+browser (about 1.2 MB with brotli; it needs `structuredClone` and
+`TextEncoder`, which every browser since 2022 has). Importing either entry has
+no side effects. Paths inside the library are absolute POSIX paths
+(`/types/lib.d.ts`; `C:/types/lib.d.ts` for a drive): `dart_bindgen/node`
+converts native paths at the edge, Windows ones included. The generated Dart
+depends on the declaration files read, not on the machine that read them. (A file
+system may name a working directory: it decides where TypeScript looks for the
+default type roots, `node_modules/@types` upward from it, for
+`/// <reference types="…" />`. `createNodeFileSystem()` names the process's, as
+the CLI always has; `createMemoryFileSystem(files, { currentDirectory })` takes
+one, and without one it is `/`.)
+
+### Generate from memory
+
+```ts
+import { createMemoryFileSystem, generate } from "dart_bindgen";
+
+const fileSystem = createMemoryFileSystem({
+  "/types/lib.d.ts": "export declare function add(a: number, b: number): number;",
+});
+
+const result = await generate({
+  fileSystem,
+  inputs: ["/types/lib.d.ts"],
+  target: "js_interop", // the default; "package:js" for js_facade_gen projects
+});
+
+for (const file of result.files) {
+  console.log(file.path); // "lib.dart": relative to the base path, "/" separators
+  console.log(file.content); // the Dart source
+}
+```
+
+### Generate from disk
+
+```ts
+import { generate } from "dart_bindgen";
+import { collectInputs, createNodeFileSystem, writeFiles } from "dart_bindgen/node";
+
+const selection = await collectInputs(["types/**/*.d.ts"]); // globs, as -d takes them
+if (selection.errors.length > 0) throw new Error(selection.errors.join("\n"));
+
+const result = await generate({
+  fileSystem: createNodeFileSystem(),
+  inputs: selection.files, // absolute POSIX paths, ready for generate()
+  jsRoot: "THREE", // the CLI's --js-root
+  // rootIsDefault: true, // the CLI's --root-is-default: the global is the default export itself
+});
+if (result.ok) await writeFiles(result.files, "./generated");
+```
+
+The same inputs give the same files, diagnostics and reports from the Node and
+the in-memory file system. `generate()` reads a tsconfig (`tsconfig: "/abs/tsconfig.json"`)
+through the file system you give it, too.
+
+### Diagnostics are data
+
+A run never throws for what it finds in your declarations. `result.ok` is
+`false` when generation failed, and then `result.files` is empty: a TypeScript
+syntax error, or a statement that could not be processed, is reported with its
+file, line and column, and nothing is produced (output that silently omits a
+declaration is worse than none). Everything else is a warning next to the files,
+so nothing is degraded silently: a module that was not found, a reference that
+resolves to nothing or to several declarations, a declaration the generator had
+to merge or rename, a heritage `dart:js_interop` forbids and the generator left
+out, an emission error contained to one declaration.
+
+```ts
+import { createMemoryFileSystem, generate } from "dart_bindgen";
+
+const result = await generate({
+  fileSystem: createMemoryFileSystem({
+    "/p/lib.d.ts": 'import { Gone } from "gone";\nexport declare class Host extends Error { gone: Gone }',
+  }),
+  inputs: ["/p/lib.d.ts"],
+  target: "js_interop",
+});
+
+for (const diagnostic of result.diagnostics) {
+  // severity "error" | "warning"; phase "syntax" | "symbols" | "resolution" | "link" | "semantic" | "exports" | "emit"
+  const where = diagnostic.file ? ` ${diagnostic.file}:${diagnostic.line ?? 1}` : "";
+  console.log(`${diagnostic.severity} ${diagnostic.code}${where} ${diagnostic.message}`);
+}
+console.log(result.reports.link.broken, result.reports.resolution.unresolved.length); // the reports -l and -lv print
+```
+
+A call with a bad argument (no inputs, a path that is not in the file system, an
+unknown target) rejects with a `DartBindgenError` whose `code` says which. The
+library never prints itself.
+
+### The text the CLI prints
+
+`formatReport(result, { logs, verbose })` returns exactly the text the CLI's `-l`
+and `-lv` print for a run, as lines you can show anywhere: a terminal, a page, a
+test. The CLI prints these very lines, so the two cannot say different things.
+
+```ts
+import { createMemoryFileSystem, formatReport, generate } from "dart_bindgen";
+
+const result = await generate({
+  fileSystem: createMemoryFileSystem({ "/p/lib.d.ts": "export declare class A extends Error {}" }),
+  inputs: ["/p/lib.d.ts"],
+  target: "js_interop",
+});
+
+for (const line of formatReport(result, { verbose: true })) {
+  // level: "info" is standard output, "warn" and "error" standard error.
+  // stage: "analysis" (-l: what was resolved and linked), "emission" (-l: libraries with notes),
+  //        "summary" (the failures of a failed run, or the warnings, counts and, with -lv, the linker report).
+  console.log(`[${line.stage}/${line.level}] ${line.text}`);
+}
+```
+
+A caller that writes the files puts its own lines between `emission` and
+`summary`, as the CLI does. The `log` option of `generate()` delivers the
+`analysis` lines while the run is under way, for a caller that wants progress.
+
+### Link other packages
+
+Imports of another package resolve as they would from `node_modules`. On disk
+that is `node_modules`; in memory, add the package's typings with
+`linkPackage`:
+
+```ts
+import { createMemoryFileSystem, generate, linkPackage } from "dart_bindgen";
+
+declare const leaflet: string; // the text of leaflet's index.d.ts
+declare const geojson: string; // the text of @types/geojson's index.d.ts
+
+const fileSystem = createMemoryFileSystem({ "/proj/leaflet.d.ts": leaflet });
+linkPackage(fileSystem, "@types/geojson", { "index.d.ts": geojson });
+
+const result = await generate({ fileSystem, inputs: ["/proj/leaflet.d.ts"] });
+console.log(result.reports.resolution.unresolved); // [] once geojson is linked
+console.log(result.files.map((file) => file.path)); // includes "node_modules/@types/geojson/index.dart"
+```
+
+A linked package is not an input, and is treated as a dependency found in
+`node_modules` on disk is: its files are read for types, and **the declarations
+your inputs use from it are generated and emitted too**, under
+`node_modules/<package>/` in the output (Leaflet's Dart imports
+`node_modules/@types/geojson/index.dart`, in memory and on disk alike). That is
+what the CLI has always done with `node_modules`; the result lists those files
+in `files` like any other, and `GeneratedFile.source` names the typings they come
+from. A package that is not linked leaves its imports unresolved, and the
+diagnostics say so; the references degrade to named typedefs, never to bare
+`dynamic`.
+
+### TypeScript's standard library
+
+`lib.es5.d.ts`, `lib.dom.d.ts` and the rest are built in: nothing to install or
+configure, and the same in memory and on disk. They are exported, with the
+version of TypeScript they belong to:
+
+```ts
+import { getStandardLibrary } from "dart_bindgen";
+
+const library = getStandardLibrary();
+console.log(library.typescriptVersion); // e.g. "6.0.2"
+console.log(Object.keys(library.files).includes("lib.dom.d.ts")); // true
+console.log(library.files["lib.es5.d.ts"].length);
+```
+
+The library reports a misuse by throwing a `DartBindgenError` (its `code` is
+`INVALID_INPUT` here): `writeFiles` refuses, before writing anything, a path
+that is absolute or leaves the output directory, and `linkPackage` refuses a
+package or scope named `.` or `..` and a file that would land outside the
+package. A `GeneratedFile.path` is always relative and inside; a dependency on
+another Windows drive is placed under the drive's letter (`D/lib/dep.dart`).
+
+Everything exported from the two entries follows semver; the IR, `ts-morph` and
+TypeScript objects are in no public type.
 
 ## Developing
 
@@ -553,11 +886,13 @@ pnpm test:dart            # both targets: dart analyze + dart2js/dart2wasm runti
 pnpm test:dart:jsinterop  # the dart:js_interop target alone
 pnpm test:e2e             # generated bindings run against real h3-js, three and leaflet (needs Dart)
 pnpm test:incremental     # watch mode must equal a cold build after every scripted edit
+pnpm test:parity          # files and CLI output equal the published dart_bindgen@1.1.1 (opt-in, ~2 min)
+pnpm test:browser         # the library entry in headless Chrome equals Node's output (opt-in; needs Chrome)
 pnpm bench                # watch rebuild latency per corpus, each build verified
 pnpm browser-types        # platform-type registry checked against the installed Dart SDK
 pnpm web-types            # js_interop's package:web registry checked against package:web
 pnpm real-packages        # both outputs on real npm packages (docs/v2-real-packages.md)
-pnpm test:stress          # the full 1,729-file corpus (opt-in, ~2 min)
+pnpm test:stress          # the full 1,805-file corpus in both targets (opt-in, ~4 min)
 pnpm exec tsc --noEmit
 pnpm build
 ```
@@ -575,8 +910,8 @@ design, decisions and milestone status, and
 [`docs/hardening/findings.md`](docs/hardening/findings.md) for every known
 defect with a stable ID. Bug reports and pull requests are welcome:
 
-*   [Create a Bug Report or Issue](https://github.com/codewithsam110g/dartify/issues/new)
-*   [Start a Discussion](https://github.com/codewithsam110g/dartify/discussions)
+*   [Create a Bug Report or Issue](https://github.com/codewithsam110g/dart_bindgen/issues/new)
+*   [Start a Discussion](https://github.com/codewithsam110g/dart_bindgen/discussions)
 
 ---
 

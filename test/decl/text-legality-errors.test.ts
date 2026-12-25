@@ -24,6 +24,8 @@ describe("the `// ERROR emitting` marker (D-26) is a comment whatever the messag
   test("every line of a multi-line message is a `//` line, and nothing in it declares a name", async () => {
     const result = await Transpiler.transpileFromString("export declare enum E { A }\nexport declare function after(): void;\n", {
       fileName: "/e.d.ts",
+      // The mock above throws from the package:js backend: this is that output.
+      target: "package:js",
     });
     const lines = result.content.split("\n");
     const start = lines.findIndex((line) => line.startsWith("// ERROR emitting"));

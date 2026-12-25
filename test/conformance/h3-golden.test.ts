@@ -14,7 +14,9 @@ describe("h3 golden (js_facade_gen as shipped)", () => {
   test("every shipped declaration is reproduced", async () => {
     const options = { ignoreDocs: true, inlineTypedefs: true };
     const golden = normalizeDart(readFileSync("def_files/h3/h3_web.golden.dart", "utf8"), options);
-    const rendered = await new Transpiler({ files: ["def_files/h3/h3.d.ts"] }).render();
+    // The golden is the js_facade_gen (package:js) output h3 ships: compare
+    // that shape whatever the default target is (D-27).
+    const rendered = await new Transpiler({ files: ["def_files/h3/h3.d.ts"], target: "package:js" }).render();
     const ours = normalizeDart([...rendered.files.values()][0].content, options);
 
     const differences = [...golden]

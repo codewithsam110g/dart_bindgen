@@ -5,7 +5,18 @@ import { Transpiler } from "../../src/transpiler";
 import { LinkState } from "../../src/engine/phase/linkerPhase";
 import { isShapeCandidate, ProgramIndex } from "../../src/engine/emitter/packagejs/program";
 import { sdkMapping } from "../../src/engine/emitter/packagejs/types";
-import { invalidJsSegments, withTestProgram, TestProgram } from "../linker/test-program";
+import { invalidJsSegments, withTestProgram as withTestProgramDefault, TestProgram, type TestProgramOptions } from "../linker/test-program";
+
+/**
+ * Every test here asserts the package:js shape — the shape the default produced
+ * before D-43 moved it — so the target is named once here rather than left to
+ * the default at every call.
+ */
+const withTestProgram = <T>(
+  sources: Record<string, string>,
+  options: TestProgramOptions,
+  run: (program: TestProgram) => Promise<T> | T,
+): Promise<T> => withTestProgramDefault(sources, { ...options, target: "package:js" }, run);
 
 const FIXTURES = resolve("def_files/synthetic/globals");
 
@@ -190,7 +201,7 @@ describe("global declarations merged across files (HD-06)", () => {
 
   test("a script file's names merge across the whole fixture directory run, however it is generated", async () => {
     const files = ["part1", "part2", "part3"].map((name) => join(FIXTURES, "merge", `${name}.d.ts`));
-    const report = await new Transpiler({ files, outDir: join(FIXTURES, "out") }).render();
+    const report = await new Transpiler({ files, outDir: join(FIXTURES, "out"), target: "package:js" }).render();
     const byName = Object.fromEntries(
       [...report.files.values()].map((file) => [file.sourceFile.split("/").pop(), file.content]),
     );

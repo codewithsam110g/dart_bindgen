@@ -29,11 +29,9 @@ ID, when a brief cites an entry.
 
 | ID | Decision | Date |
 |----|----------|------|
-| D-01 | Project **dartify**, published to npm as **`dart_bindgen`**; public repo `codewithsam110g/dartify`; solo developer. | 2026-11-05 |
 | D-02 | License: **Apache-2.0**. | 2026-11-05 |
 | D-03 | Process: **D3**, per `docs/process.md` (refined by D-33). | 2026-11-05 |
 | D-04 | **No commits by implementation agents**; the planner commits after review. **No AI attribution** anywhere. | 2026-11-05 |
-| D-05 | **v1 is a js_facade_gen drop-in targeting `package:js`**; never propose moving the primary backend to `dart:js_interop` (refined by D-31). | 2026-11-05 |
 | D-07 | **The next published version is `1.0.0`**; no intermediate point releases; optional `1.0.0-beta.n` under npm `next` (refined by D-36). | 2026-11-05 |
 | D-08 | **Input is declaration files only**: no function-body, statement, implementation-inference or expression lowering. | 2026-11-05 |
 | D-09 | **Never degrade silently**: every unrepresentable construct stays visible and gets a diagnostic. | 2026-11-05 |
@@ -45,17 +43,22 @@ ID, when a brief cites an entry.
 | D-15 | **h3 is the real consumer**: its 63-declaration golden is a floor, never evidence that anything else works. | 2026-11-05 |
 | D-16 | **Watch output equals a cold build, byte for byte**; every invalidation shortcut needs a differential edit. | 2026-11-05 |
 | D-17 | **Finding IDs are stable**: never renumbered or deleted; commits cite them. | 2026-11-05 |
-| D-18 | **Branches**: `refactor/orchestration` is the working branch; `main` ships and is touched only at a release. | 2026-11-05 |
 | D-20 | **Run-owned compiler state**: no singleton, broad mutable context or serialization lock. | 2026-11-05 |
 | D-22 | **`browserTypes.ts` is validated against the Dart SDK** (`tools/browserTypes.ts`, refined by HD-10, HD-29). | 2026-11-05 |
 | D-27 | **Reference ledgers change only deliberately**: `test/conformance/ledger.json` and `test/dart/baseline.json`. | 2026-11-05 |
 | D-28 | **Toolchain**: pnpm with a pinned lockfile, tsup ESM bundle, `ts-morph` ≥ 28; generated `*.dart` git-ignored except allow-listed fixtures (refined by D-32). | 2026-11-05 |
 | D-29 | **`docs/history/legacy/` is an exhibit**: not built, not type-checked, not cleaned up. | 2026-11-05 |
-| D-31 | **js_facade_gen parity is a floor, not the goal**: type safety and better DX over `dynamic`; every departure is recorded. | 2026-11-05 |
+| D-31 | **js_facade_gen parity is a floor, not the goal**: type safety and better DX over `dynamic`; every departure is recorded (refined by D-44). | 2026-11-05 |
 | D-33 | **Who implements is chosen per piece of work**: the planner does small work itself, an implementer takes brief-sized work; same rules either way. | 2026-11-23 |
-| D-34 | **The `dart:js_interop` backend**: `--target js_interop` emits extension types over `dart:js_interop` and `package:web` from the same IR and names as package:js output (`JS$toString` for `Object` members, `$name` for leading-`_` exports). | 2026-12-13 |
+| D-34 | **The `dart:js_interop` backend**: `--target js_interop` emits extension types over `dart:js_interop` and `package:web` from the same IR and names as package:js output (`JS$toString` for `Object` members, `JS$_name` for leading-`_` exports, `$name_1` for their overloads, HD-30). | 2026-12-13 |
 | D-35 | **js_interop output on real packages**: bounds become `JSAny?`; heritage Dart forbids is left out with a diagnostic; partner setters; strict import prefixes; primitive-only conversion. | 2026-12-13 |
 | D-36 | **Release order and `1.1.0` versioning**: `1.0.0` ships `package:js` first; `--target js_interop` is strictly additive and ships next as `1.1.0` (refines D-07, D-30). | 2026-12-13 |
+| D-37 | **Branches**: `dev` is the working branch; `main` holds only released code and moves only through a release pull request from `dev` (supersedes D-18). | 2026-12-19 |
+| D-38 | **Public name `dart_bindgen` everywhere**: npm, CLI, GitHub repo `codewithsam110g/dart_bindgen`, site, README and docs (supersedes D-01). | 2026-12-19 |
+| D-40 | **Public API (`1.2.0`)**: entries `dart_bindgen` (runs anywhere: no Node built-ins, `process`, printing or cwd) and `dart_bindgen/node`; files, diagnostics and reports returned as data; the CLI uses only these entries (`-w` excepted until `1.3.0`); no IR or compiler objects in public types. | 2026-12-19 |
+| D-42 | **Generated Dart says `dart_bindgen`** (`dart_bindgen_support.dart`, `dart_bindgen_<name>`): the one deliberate output change in `1.2.0`; byte-identity with `1.0.0` holds once these names are mapped. | 2026-12-19 |
+| D-43 | **Next release is `2.0.0`; the default output becomes `--target js_interop`**; `package:js` stays available for js_facade_gen projects (supersedes D-05; D-40/D-42 read `2.0.0`). | 2026-12-20 |
+| D-44 | **`package:js` output: working bindings in js_facade_gen's shape** (aim: the 26 real packages compile in both outputs); byte-identity with `1.0.0` ends at `2.0.0`; no strict `1.x` flag (refines D-31). | 2026-12-20 |
 | HD-01 | The hardening gate keeps its decisions, register and briefs in `docs/hardening/`; imported audits are documents only. | 2026-11-05 |
 | HD-08 | CI pins the exact Dart SDK of the analyzer baseline; the SDK and `test/dart/baseline.json` change together. | 2026-11-05 |
 | HD-13 | **TypeScript syntax errors are generation failures**: every one reported with `file:line:col TSnnnn`, nothing written, exit 1 (refined by HD-16). | 2026-11-05 |
@@ -64,12 +67,14 @@ ID, when a brief cites an entry.
 
 | Area | Active decisions |
 |------|------------------|
-| v2 | D-06, D-34, D-35 |
-| pipeline | D-19 |
+| v2 | D-06, D-34, D-35, D-50, D-57 |
+| pipeline | D-19, D-51, D-53, D-60, D-64 |
 | symbols | D-21 |
-| emitter | D-23, D-24, D-25, D-26 |
+| emitter | D-23, D-24, D-25, D-26, D-48, D-49, D-58, D-59, D-62, D-63, D-65, D-66, D-67 |
 | release | D-30, D-36 |
 | toolchain | D-32 |
+| site | D-39, D-46, D-47, D-52, D-54, D-55, D-56 |
+| api | D-45 |
 
 Hardening decisions by area are listed in [hardening/decisions.md](hardening/decisions.md).
 

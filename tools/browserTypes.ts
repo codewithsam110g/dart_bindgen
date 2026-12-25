@@ -21,6 +21,7 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { BROWSER_TYPES } from "../src/engine/emitter/packagejs/browserTypes";
+import { dartExecutable } from "./dart";
 
 export interface RegistryEntry {
   library: string;
@@ -69,10 +70,10 @@ export function checkRegistry(home?: string): RegistryCheck {
     writeFileSync(join(root, "pubspec.yaml"), 'name: browser_types\nenvironment:\n  sdk: ">=3.0.0 <4.0.0"\n');
     writeFileSync(join(root, "lib", "registry.dart"), text);
     const env = home ? { ...process.env, HOME: home, USERPROFILE: home } : process.env;
-    execFileSync("dart", ["pub", "get", "--offline"], { cwd: root, env, stdio: "ignore" });
+    execFileSync(dartExecutable(), ["pub", "get", "--offline"], { cwd: root, env, stdio: "ignore" });
     let output = "";
     try {
-      output = execFileSync("dart", ["analyze", "--format=machine", "lib/registry.dart"], {
+      output = execFileSync(dartExecutable(), ["analyze", "--format=machine", "lib/registry.dart"], {
         cwd: root,
         env,
         encoding: "utf8",
@@ -105,7 +106,7 @@ if (invokedDirectly) {
   if (process.argv.includes("--print")) {
     process.stdout.write(registryProgram().text);
   } else {
-    const version = execFileSync("dart", ["--version"], { encoding: "utf8" }).trim();
+    const version = execFileSync(dartExecutable(), ["--version"], { encoding: "utf8" }).trim();
     const result = checkRegistry();
     console.log(`${version}: ${result.entries} entries checked`);
     for (const { entry, message } of result.missing) {

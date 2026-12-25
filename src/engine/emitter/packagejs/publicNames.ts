@@ -1,11 +1,11 @@
 import { Symbol, SymbolFacet } from "@/symbol";
-import { sourceFileOfFQN } from "@/symbol/fqn";
+import { logicalNameOfFQN, SCOPE_SEPARATOR, sourceFileOfFQN } from "@/symbol/fqn";
 import { ambientModuleId, localPathOf } from "@/symbol/exports";
 import { IRDeclKind } from "@ir/declaration";
 import { IRTypeParam } from "@ir/signature";
-import { legalDartName } from "@engine/semantic/keywords";
 import { BackendDiagnostic, LibraryInput } from "../backend";
 import { emitFunction, emitVariable, jsSegments } from "./declarations";
+import { overloadsOf, publicBase } from "./exportNames";
 import { siblingUri } from "./library";
 import { ProgramIndex } from "./program";
 import { commentLines, dartString } from "./text";
@@ -16,21 +16,36 @@ export interface ReExport {
   uri: string;
   targetFile: string;
   show?: string[];
+  /**
+   * The Dart names of the declarations to show, in place of `show` until every
+   * library is rendered: only the declaring library knows every name it writes
+   * for a declaration (`settleReExports`).
+   */
+  declarations?: string[];
+  /**
+   * Declarations renamed here: the library declares the public name itself
+   * and shows only what the declaring library writes beside the type, the
+   * extension and statics no `typedef` carries.
+   */
+  companions?: string[];
+}
+
+/** What a Dart name a library declares for its export lists stands for: a declaration, under another TypeScript name. */
+export interface ExportAlias {
+  fqn: string;
+  name: string;
 }
 
 export interface PublicNamePlan {
   /** `export '<library>' [show …]` directives for names and files re-exported. */
   directives: ReExport[];
+  /** The names those have, each with what it stands for. */
+  aliases: ReadonlyMap<string, ExportAlias>;
   /** Typedefs and second bindings that give a declaration an additional public name. */
   aliasLines: string[];
   /** `export * as ns` pointers: Dart has no namespace re-export (HD-19). */
   comments: string[];
   diagnostics: BackendDiagnostic[];
-}
-
-/** Dart has no `default` identifier; Dart cannot rename on export (HD-18). */
-function valuePrefix(name: string): string {
-  return name.startsWith("JS$") ? name : `JS$${name}`;
 }
 
 /**
@@ -53,8 +68,6 @@ export interface PublicNameEmitters {
   emitFunction: typeof emitFunction;
   emitVariable: typeof emitVariable;
   emitTypeParams: typeof emitTypeParams;
-  /** Optional rewrite of a top-level public Dart name (e.g. leading `_` in `js_interop`). */
-  publicName?: (dartName: string) => string;
 }
 
 const PACKAGE_JS_EMITTERS: PublicNameEmitters = { emitFunction, emitVariable, emitTypeParams };
@@ -69,12 +82,12 @@ export function planPublicNames(
   const aliasLines: string[] = [];
   const comments: string[] = [];
   const diagnostics: BackendDiagnostic[] = [];
-  const declaredAliases = new Set<string>();
+  const aliases = new Map<string, ExportAlias>();
 
   const diagnose = (code: string, name: string, message: string) =>
     diagnostics.push({ code, file: input.sourceFile, name, message });
 
-  const exportFrom = (targetFile: string, names: readonly string[] | undefined) => {
+  const exportFrom = (targetFile: string, names: readonly string[] | undefined, kind: "declarations" | "companions" = "declarations") => {
     if (targetFile === input.sourceFile) return;
     const target = input.outputPathOfFile.get(targetFile);
     if (!target) return;
@@ -85,9 +98,10 @@ export function planPublicNames(
       return;
     }
     // An unfiltered `export *` of the same library already covers the names.
-    if (existing && !existing.show) return;
-    const show = new Set([...(existing?.show ?? []), ...names]);
-    if (show.size > 0) directives.set(uri, { uri, targetFile, show: [...show].sort() });
+    if (existing && !existing.declarations) return;
+    const merged = { declarations: existing?.declarations ?? [], companions: existing?.companions ?? [] };
+    merged[kind] = [...new Set([...merged[kind], ...names])];
+    if (names.length > 0) directives.set(uri, { uri, targetFile, ...merged });
   };
 
   const namespaceComment = (written: string, alias: string, targetFile: string) => {
@@ -114,6 +128,35 @@ export function planPublicNames(
           record.alias,
           record.targetFile,
         );
+      }
+      continue;
+    }
+    if (record.kind === "assignment") {
+      // I-18 / HD-18: a bare `export default X` or `export = X` keeps the
+      // declaration's own Dart name. When that declaration lives in another
+      // rendered file — an imported name (konva's entry), a global one a
+      // `/// <reference path>` reaches (@types/jquery) — the entry library
+      // re-exports it under that name; a declaration written here needs
+      // nothing. A merged head's namespace members are not re-exported: they
+      // are reached through their own library, as everywhere else.
+      // A namespace with no declaration of its own is those members alone, and
+      // they are re-exported as `export { NS }` re-exports them (D-59).
+      const inner = record.expression.split(".").slice(1);
+      const named = record.targets.flatMap((fqn) => {
+        const symbol = index.symbols.get(fqn)?.[0];
+        // Every facet of it: each overload, and the type beside a value of the name.
+        const facets = symbol?.facets.filter((each) => each.emit) ?? [];
+        if (facets.length === 0) return [];
+        const path = localPathOf(facets[0]) ?? logicalNameOfFQN(fqn).split(SCOPE_SEPARATOR);
+        // `export = NS.Inner` names what lies under `Inner`.
+        const depth = path.length - 1 - inner.length;
+        if (inner.some((segment, position) => path[position + 1] !== segment)) return [];
+        return [{ fqn, facets, isHead: depth === 0 }];
+      });
+      const hasHead = named.some((each) => each.isHead);
+      for (const { fqn, facets, isHead } of named) {
+        if (hasHead && !isHead) continue;
+        exportFrom(sourceFileOfFQN(fqn), facets.map((each) => index.dartNameOf(each)));
       }
       continue;
     }
@@ -144,24 +187,27 @@ export function planPublicNames(
           continue;
         }
 
-        const dual =
-          symbol.facets.some((facet) => facet.namespace === "type") &&
-          symbol.facets.some((facet) => facet.namespace === "value");
-        const overloaded = facets.filter((facet) => facet.ir.kind === IRDeclKind.Function).length > 1;
+        const overloaded = overloadsOf(symbol).length > 1;
         for (const facet of facets) {
           const own = index.dartNameOf(facet);
-          // The same spelling the semantic pass gives a declaration of that name.
-          const legal = legalDartName(element.name, facet.namespace === "value" ? "value" : "type");
-          const base = emitters.publicName ? emitters.publicName(legal) : legal;
-          let expected = dual && facet.namespace === "value" ? valuePrefix(base) : base;
-          if (overloaded && facet.ir.kind === IRDeclKind.Function) {
-            expected += own.match(/_\d+$/)?.[0] ?? "";
-          }
           // A bare `default` keeps the declaration's own name.
-          if (element.name === "default" || own === expected) {
+          if (element.name === "default") {
             exportFrom(declaredIn, [own]);
             continue;
           }
+          const isMadeUp = overloaded && facet.ir.kind === IRDeclKind.Function;
+          // Under its own name an overload keeps the name its library wrote,
+          // whatever it is (D-65). Anything else TypeScript named, so where a
+          // clash renamed it there (`Point_2`), the list gives it that name.
+          if (isMadeUp ? index.exports.keepsNames(fqn, symbol, element.name) : own === publicBase(symbol, facet, element.name)) {
+            exportFrom(declaredIn, [own]);
+            continue;
+          }
+          const unavailable = (name: string) => aliases.has(name) || context.plan.isDeclared(name);
+          const expected = isMadeUp
+            ? index.exports.aliasNames(fqn, element.name)!.get(facet)!
+            : publicBase(symbol, facet, element.name);
+          if (context.notes) context.notes.length = 0;
           const lines = aliasFor(input, index, context, emitters, {
             fqn,
             symbol,
@@ -174,7 +220,7 @@ export function planPublicNames(
             aliasName: expected,
           });
           if (!lines) continue;
-          if (declaredAliases.has(expected) || context.plan.isDeclared(expected)) {
+          if (unavailable(expected)) {
             diagnose(
               "PUBLIC_NAME_UNAVAILABLE",
               element.name,
@@ -182,8 +228,15 @@ export function planPublicNames(
             );
             continue;
           }
-          declaredAliases.add(expected);
+          aliases.set(expected, { fqn, name: element.name });
           aliasLines.push(...lines, "");
+          if (facet.ir.kind === IRDeclKind.Class || facet.ir.kind === IRDeclKind.Interface || facet.ir.kind === IRDeclKind.Enum) {
+            exportFrom(declaredIn, [own], "companions");
+          }
+          // What lowering a type found, which no diagnostic of the declaring library says about this one (RC2-016).
+          for (const [message, code] of new Map((context.notes ?? []).map((note) => [note.message, note.code]))) {
+            diagnose(code, element.name, `${element.name}: ${message}`);
+          }
         }
       }
       if (namespaceRename) {
@@ -198,6 +251,7 @@ export function planPublicNames(
 
   return {
     directives: [...directives.values()].sort((a, b) => a.uri.localeCompare(b.uri)),
+    aliases,
     aliasLines,
     comments,
     diagnostics,
@@ -250,10 +304,20 @@ function aliasFor(
   if (kind === IRDeclKind.Function || kind === IRDeclKind.Variable) {
     const renamed = { ...facet, ir: { ...facet.ir, dartName: aliasName } } as SymbolFacet;
     const own = context.routes?.routedAs(fqn, target.entry, target.publicName);
+    let segments: readonly string[] | undefined = own;
+    if (!segments && context.routes && !context.routes.hasRuntimeRoute(fqn)) {
+      // I-17: no input exports this declaration, so no route says where the
+      // runtime puts it. Bind the name this export list gives it rather than
+      // the local one: a default-export pattern's local name (`_default`, how
+      // chart.js's compiled files spell it) is a compiler artifact no runtime
+      // exposes, while the public name is what the module's consumers call.
+      const base = jsSegments(facet, { ...context, currentFQN: fqn, routes: undefined, segmentsOverride: undefined });
+      segments = [...base.slice(0, -1), target.publicName];
+    }
     const scoped: EmitContext = {
       ...context,
       currentFQN: fqn,
-      segmentsOverride: own ?? jsSegments(facet, { ...context, currentFQN: fqn }),
+      segmentsOverride: segments ?? jsSegments(facet, { ...context, currentFQN: fqn }),
     };
     const emitted =
       kind === IRDeclKind.Function ? emitters.emitFunction(renamed, scoped) : emitters.emitVariable(renamed, scoped);

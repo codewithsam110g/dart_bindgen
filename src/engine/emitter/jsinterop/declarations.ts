@@ -18,6 +18,7 @@ import { IRTypeAlias } from "@ir/typealias";
 import { IRVariable } from "@ir/variable";
 import { forEachIRTypeIn } from "@ir/visit";
 import {
+  companion,
   dartName,
   EmitDiagnostic,
   EmittedDeclaration,
@@ -29,6 +30,7 @@ import { enumValueType } from "../packagejs/program";
 import { withoutImportTokens } from "../packagejs/library";
 import { codeSpan, commentLines, dartDocLines, dartString } from "../packagejs/text";
 import { isCallableOnly, typedefCycle } from "../packagejs/typedefs";
+import { resolveMemberName } from "./overloads";
 import {
   aliasUnionDisplay,
   constructorTypeParameter,
@@ -314,15 +316,17 @@ const ANY: IRType = { kind: TypeKind.Any, name: "any", isNullable: false };
 // ---------------------------------------------------------------------------
 // Members
 
-type MemberKind = "property" | "method" | "getter" | "setter" | "index";
+type MemberKind = "property" | "method" | "getter" | "setter" | "index" | "call";
 
 /** A member as declared on some class or interface, in the environment of the type that reaches it. */
 interface Member {
   kind: MemberKind;
-  member: IRProperties | IRMethod | IRGetAccessor | IRSetAccessor | IRIndexSignatures[];
+  member: IRProperties | IRMethod | IRGetAccessor | IRSetAccessor | IRIndexSignatures[] | IRInterface;
   context: JsEmitContext;
   /** For a getter, the setter of the same name its declaration has. */
   setter?: IRSetAccessor;
+  /** On a member to restate: the Dart name two supertypes give it. */
+  restated?: string;
 }
 
 interface Sink {
@@ -345,11 +349,13 @@ interface Owner {
   sink: Sink;
   objectName?: string;
   /**
-   * Keys of instance members the type declares a getter for and no setter,
+   * Dart names of instance members the type declares a getter for and no setter,
    * whose inherited setters would conflict with each other or not take the
    * getter's type: the type declares the setter too, with the getter's type.
    */
   partnerSetters?: ReadonlySet<string>;
+  /** While a member is restated (D-50): the inherited Dart name it hides, which is then its name. */
+  restated?: string;
 }
 
 function ownerObject(owner: Owner): string {
@@ -359,13 +365,32 @@ function ownerObject(owner: Owner): string {
   return owner.objectName;
 }
 
-/** The Dart name a member is written with: its own, or `JS$name` when every Dart object has it (HD-28). */
+/** The Dart name a member is written with: its literal-keyed overload name (RS-32), or its own, or `JS$name` when every Dart object has it (HD-28). */
 function memberName(member: IRBindingName, owner: Owner, isStatic: boolean): string {
-  const raw = dartName(member);
+  if (owner.restated !== undefined) return owner.restated;
+  const raw = resolveMemberName(member, owner.context);
   if (!OBJECT_MEMBERS.has(raw)) return raw;
+  let name = isStatic ? `JS$${raw}` : objectMemberName(member, raw, owner.context);
+  while (owner.used.has(name) || owner.used.has(`static:${name}`)) name = `${name}_`;
+  return name;
+}
+
+/**
+ * The name of an instance member called like one of `Object`'s: `JS$toString`,
+ * unless the type that declares it has or inherits another member really
+ * called that. One answer for the declaration and for every type below it.
+ */
+function objectMemberName(member: IRBindingName, raw: string, context: JsEmitContext): string {
+  const declaration = context.overloads?.declaringMemberOf(member, context);
   let name = `JS$${raw}`;
-  while (owner.used.has(name) || owner.used.has(`static:${name}`) || owner.instanceNames.has(name)) name = `${name}_`;
-  void isStatic;
+  if (!declaration) return name;
+  const taken = memberDartNames(declaration, context, false);
+  // A static written above it takes its name first.
+  const written = [...declaration.properties, ...declaration.methods, ...declaration.getAccessors, ...declaration.setAccessors];
+  for (const above of written.slice(0, written.findIndex((each) => each === member))) {
+    if (above.isStatic) taken.add(resolveMemberName(above, context));
+  }
+  while (taken.has(name)) name = `${name}_`;
   return name;
 }
 
@@ -376,7 +401,7 @@ function annotationFor(name: string, key: string, indent: string): string[] {
 /** A static that would collide with an instance member is a top-level `Owner_name`. */
 function staticBinding(member: IRBindingName, owner: Owner, name: string): { topLevel: boolean; name: string } {
   if (!owner.instanceNames.has(name) && !owner.used.has(name)) return { topLevel: false, name };
-  const binding = `${owner.dartName}_${dartName(member)}`;
+  const binding = companion(owner.context, `${owner.dartName}_${resolveMemberName(member, owner.context)}`);
   owner.context.plan.declarePublic(binding);
   return { topLevel: true, name: binding };
 }
@@ -482,7 +507,7 @@ function emitProperty(property: IRProperties, owner: Owner, context: JsEmitConte
   const name = memberName(property, owner, property.isStatic);
   owner.used.add(`${property.isStatic ? "static:" : ""}${name}`);
   const type = propertyEmitted(property, context);
-  const partner = property.isReadonly && !property.isStatic && owner.partnerSetters?.has(jsName(property));
+  const partner = property.isReadonly && !property.isStatic && owner.partnerSetters?.has(instanceName(property, owner.context));
   if (partner) owner.sink.body.push(...partnerSetterComment(jsName(property)));
   emitGetterLike(
     { name, key: jsName(property), type, docs: docs(property, "  ") },
@@ -569,7 +594,7 @@ function emitAccessors(
           ...commentLines("//", `${jsName(getter)}: the setter takes the getter's type; TypeScript's is ${codeSpan(setter.parameter.type.originalText ?? written.text)}`, "  "),
         );
       }
-    } else if (!getter.isStatic && owner.partnerSetters?.has(jsName(getter))) {
+    } else if (!getter.isStatic && owner.partnerSetters?.has(instanceName(getter, owner.context))) {
       owner.sink.body.push(...partnerSetterComment(jsName(getter)));
       setterType = type;
     }
@@ -820,47 +845,66 @@ function reachesWeb(fqn: string, context: JsEmitContext, seen = new Set<string>(
   });
 }
 
+/** One member a type exposes, the declaration it comes from and the JavaScript key it binds. */
+interface Provided {
+  identity: object;
+  key: string;
+  member: Member;
+}
+
+/** Adds what one supertype provides under a name, each declaration once. */
+function addProvided(into: Map<string, Provided[]>, name: string, entries: readonly Provided[]): void {
+  const list = into.get(name) ?? [];
+  for (const entry of entries) if (!list.some((existing) => existing.identity === entry.identity)) list.push(entry);
+  into.set(name, list);
+}
+
 /**
- * The instance members a project type exposes, by member key, each with an
+ * The instance members a project type exposes, by Dart name, each with an
  * identity: the declaration it comes from, or the type itself where it
- * redeclares a member two of its supertypes both have. Two keys whose
- * identities differ are a Dart conflict in a type that implements both.
+ * redeclares a name two of its supertypes both provide. Two entries whose
+ * identities differ are a Dart conflict in a type that implements both. By
+ * Dart name and not by JavaScript key (D-50): `on("click")` and a method
+ * `on_click` are one name to Dart, and `on_1` and `on_2` are two (RC2-006).
  */
 function visibleMembers(
   declaration: Declaration,
   context: JsEmitContext,
   stack: Set<Declaration> = new Set(),
-): Map<string, { identity: object; member: Member }> {
-  const result = new Map<string, { identity: object; member: Member }>();
+): Map<string, Provided[]> {
+  const result = new Map<string, Provided[]>();
   if (stack.has(declaration)) return result;
   stack.add(declaration);
-  for (const [key, member] of ownMembers(declaration, context)) result.set(key, { identity: identityOf(member), member });
-  const inherited = new Map<string, { identity: object; member: Member }[]>();
+  for (const [key, members] of allOwnMembers(declaration, context)) {
+    for (const member of members)
+      addProvided(result, emittedName(member, context), [{ identity: identityOf(member), key, member }]);
+  }
+  const inherited = new Map<string, Provided[]>();
   for (const parent of parentsOf(declaration)) {
     const project = projectParent(parent, context);
     if (!project) continue;
     const parentContext = withSubstitution({ ...context, scope: new Map(context.scope) }, project.ir.typeParams, project.type.genericArgs, context);
-    for (const [key, entry] of visibleMembers(project.ir, parentContext, stack)) {
-      const list = inherited.get(key) ?? [];
-      if (!list.some((existing) => existing.identity === entry.identity)) list.push(entry);
-      inherited.set(key, list);
-    }
+    for (const [name, entries] of visibleMembers(project.ir, parentContext, stack)) addProvided(inherited, name, entries);
   }
-  for (const [key, entries] of inherited) {
-    if (result.has(key)) continue;
-    // A conflict the type redeclares: the redeclaration is its own declaration.
-    result.set(key, entries.length === 1 ? entries[0] : { identity: redeclaration(declaration, key), member: entries[0].member });
+  for (const [name, entries] of inherited) {
+    // A member the type declares itself hides inherited entries of the same Dart name.
+    if (result.has(name)) continue;
+    // A conflict the type redeclares: the restated name is its own declaration.
+    result.set(
+      name,
+      entries.length === 1 ? entries : [{ ...entries[0], identity: redeclaration(declaration, name) }],
+    );
   }
   stack.delete(declaration);
   return result;
 }
 
 const redeclarations = new WeakMap<Declaration, Map<string, object>>();
-function redeclaration(declaration: Declaration, key: string): object {
+function redeclaration(declaration: Declaration, name: string): object {
   let map = redeclarations.get(declaration);
   if (!map) redeclarations.set(declaration, (map = new Map()));
-  let identity = map.get(key);
-  if (!identity) map.set(key, (identity = { key }));
+  let identity = map.get(name);
+  if (!identity) map.set(name, (identity = { name }));
   return identity;
 }
 
@@ -868,11 +912,29 @@ function identityOf(member: Member): object {
   return Array.isArray(member.member) ? member.member : member.member;
 }
 
-/** A type's own instance members by key: the JavaScript name, or `[]` for its index signatures. */
-function ownMembers(declaration: Declaration, context: JsEmitContext): Map<string, Member> {
-  const result = new Map<string, Member>();
+/** The Dart name a member is emitted under: its literal-keyed overload name (RS-32), its own, or `JS$name` for an `Object` member's name (HD-28). */
+function emittedName(member: Member, context: JsEmitContext): string {
+  if (member.kind === "index") return "[]";
+  if (member.kind === "call") return "call";
+  return instanceName(member.member as IRBindingName, context);
+}
+
+function instanceName(member: IRBindingName, context: JsEmitContext): string {
+  const raw = resolveMemberName(member, context);
+  return OBJECT_MEMBERS.has(raw) ? objectMemberName(member, raw, context) : raw;
+}
+
+/**
+ * A type's own instance members by key: the JavaScript name, or `[]` for its
+ * index signatures. Every overload of a key, not only the first: each one is
+ * a Dart name the type declares.
+ */
+function allOwnMembers(declaration: Declaration, context: JsEmitContext): Map<string, Member[]> {
+  const result = new Map<string, Member[]>();
   const add = (key: string, member: Member) => {
-    if (!result.has(key)) result.set(key, member);
+    const list = result.get(key) ?? [];
+    list.push(member);
+    result.set(key, list);
   };
   for (const property of declaration.properties) if (!property.isStatic && !isComputed(property)) add(jsName(property), { kind: "property", member: property, context });
   for (const method of declaration.methods) if (!method.isStatic && !isComputed(method)) add(jsName(method), { kind: "method", member: method, context });
@@ -881,56 +943,83 @@ function ownMembers(declaration: Declaration, context: JsEmitContext): Map<strin
     const setter = declaration.setAccessors.find((candidate) => !candidate.isStatic && jsName(candidate) === jsName(getter));
     add(jsName(getter), { kind: "getter", member: getter, context, ...(setter ? { setter } : {}) });
   }
-  for (const setter of declaration.setAccessors) if (!setter.isStatic && !isComputed(setter)) add(jsName(setter), { kind: "setter", member: setter, context });
+  // A setter paired with a getter of the same key is that member's partner, not
+  // a second declaration of the key: it rides on the getter's entry, and the
+  // restatement below counts declarations, so a pair is one.
+  for (const setter of declaration.setAccessors) {
+    if (setter.isStatic || isComputed(setter)) continue;
+    const paired = declaration.getAccessors.some(
+      (getter) => !getter.isStatic && !isComputed(getter) && jsName(getter) === jsName(setter),
+    );
+    if (!paired) add(jsName(setter), { kind: "setter", member: setter, context });
+  }
   if (declaration.indexSignatures.length > 0) add("[]", { kind: "index", member: declaration.indexSignatures, context });
+  // A call signature is the `call` method it binds (D-34): a name two supertypes'
+  // signatures both reach is inherited from more than one extension type unless
+  // the type declares `call` itself.
+  if (declaration.kind === IRDeclKind.Interface && (declaration as IRInterface).callSignatures.length > 0)
+    add("call", { kind: "call", member: declaration as IRInterface, context });
   return result;
 }
 
 /**
- * The members a type must redeclare: those two of its supertypes both have
- * from different declarations, which the type does not declare itself. The
- * nearest is restated, in the environment of the supertype it came through,
- * with its getter-setter partner.
+ * The members a type must redeclare: Dart names two of its supertypes both
+ * provide from different declarations, whatever keys they bind, which the type
+ * does not declare itself. Each is restated, in the environment of the
+ * supertype it came through, with its getter-setter partner; otherwise the
+ * type inherits it from more than one extension type (D-35's restatement
+ * policy, D-50).
  */
-function conflictingMembers(declaration: Declaration, heritage: Heritage, partnerKeys: Set<string> = new Set()): Member[] {
+function conflictingMembers(declaration: Declaration, heritage: Heritage, partnerNames: Set<string> = new Set()): Member[] {
+  const ownContext = heritage.parents[0]?.context ?? ({} as JsEmitContext);
   const own = new Set<string>();
-  for (const key of ownMembers(declaration, heritage.parents[0]?.context ?? ({} as JsEmitContext)).keys()) own.add(key);
-  const seen = new Map<string, { identity: object; member: Member }[]>();
-  for (const parent of heritage.parents) {
-    for (const [key, entry] of visibleMembers(parent.ir, parent.context)) {
-      const list = seen.get(key) ?? [];
-      if (!list.some((existing) => existing.identity === entry.identity)) list.push(entry);
-      seen.set(key, list);
-    }
-  }
+  for (const members of allOwnMembers(declaration, ownContext).values())
+    for (const member of members) own.add(emittedName(member, ownContext));
+  const seen = new Map<string, Provided[]>();
+  for (const parent of heritage.parents)
+    for (const [name, entries] of visibleMembers(parent.ir, parent.context)) addProvided(seen, name, entries);
+  // The names of one JavaScript key stay together, in the order the keys are first met.
+  const keyOrder = new Map<string, number>();
+  for (const [entry] of seen.values()) if (!keyOrder.has(entry.key)) keyOrder.set(entry.key, keyOrder.size);
+  return [...seen]
+    .filter(([name, entries]) => entries.length > 1 && !own.has(name))
+    .sort(([, a], [, b]) => keyOrder.get(a[0].key)! - keyOrder.get(b[0].key)!)
+    .flatMap(([name, entries]) => restate(name, entries, partnerNames));
+}
+
+/**
+ * The nearest provider of one conflicting name, with its partner rules: a
+ * getter or setter alone would leave its partner to conflict on, so the
+ * partner of the getter's declaration is restated too, or the type declares
+ * the partner setter of the getter's type when the supertypes' setters
+ * disagree (D-35).
+ */
+function restate(name: string, group: readonly Provided[], partnerNames: Set<string>): Member[] {
   const result: Member[] = [];
-  for (const [key, entries] of seen) {
-    if (own.has(key) || entries.length < 2) continue;
-    result.push(entries[0].member);
-    // A getter or setter alone would leave its partner to conflict on: restate a sibling of the same name too.
-    if (entries[0].member.kind === "getter" && entries[0].member.setter) {
-      result.push({ kind: "setter", member: entries[0].member.setter, context: entries[0].member.context });
-    } else if (
-      (entries[0].member.kind === "getter" ||
-        (entries[0].member.kind === "property" && (entries[0].member.member as IRProperties).isReadonly)) &&
-      entries.some((entry) => entry.member.kind === "setter" || (entry.member.kind === "property" && !(entry.member.member as IRProperties).isReadonly))
-    ) {
-      partnerKeys.add(key);
-    } else if (entries[0].member.kind === "getter" || entries[0].member.kind === "setter") {
-      const partnerKind = entries[0].member.kind === "getter" ? "setter" : "getter";
-      for (const entry of entries) {
-        if (entry.member.kind === partnerKind) {
-          result.push(entry.member);
-          break;
-        }
+  const first = group[0].member;
+  result.push(first);
+  if (first.kind === "getter" && first.setter) {
+    result.push({ kind: "setter", member: first.setter, context: first.context });
+  } else if (
+    (first.kind === "getter" ||
+      (first.kind === "property" && (first.member as IRProperties).isReadonly)) &&
+    group.some((entry) => entry.member.kind === "setter" || (entry.member.kind === "property" && !(entry.member.member as IRProperties).isReadonly))
+  ) {
+    partnerNames.add(name);
+  } else if (first.kind === "getter" || first.kind === "setter") {
+    const partnerKind = first.kind === "getter" ? "setter" : "getter";
+    for (const entry of group) {
+      if (entry.member.kind === partnerKind) {
+        result.push(entry.member);
+        break;
       }
     }
   }
-  return result;
+  return result.map((member) => ({ ...member, restated: name }));
 }
 
 /**
- * The keys `Owner.partnerSetters` describes. Dart lets an extension type's
+ * The Dart names `Owner.partnerSetters` describes. Dart lets an extension type's
  * getter hide inherited getters but not inherited setters: two of those from
  * different declarations conflict, and one whose type the getter's is not a
  * subtype of breaks the getter-setter rule.
@@ -938,42 +1027,43 @@ function conflictingMembers(declaration: Declaration, heritage: Heritage, partne
 function partnerSetters(declaration: Declaration, heritage: Heritage, context: JsEmitContext): Set<string> {
   const result = new Set<string>();
   if (heritage.parents.length === 0) return result;
+  const nameOf = (member: IRBindingName) => instanceName(member, context);
   const getters = new Map<string, string>();
   const setters = new Set<string>();
   for (const property of declaration.properties) {
     if (property.isStatic || isComputed(property)) continue;
-    if (property.isReadonly) getters.set(jsName(property), propertyEmitted(property, context).text);
-    else setters.add(jsName(property));
+    if (property.isReadonly) getters.set(nameOf(property), propertyEmitted(property, context).text);
+    else setters.add(nameOf(property));
   }
   for (const getter of declaration.getAccessors) {
-    if (!getter.isStatic && !isComputed(getter)) getters.set(jsName(getter), emitType(getter.type, context));
+    if (!getter.isStatic && !isComputed(getter)) getters.set(nameOf(getter), emitType(getter.type, context));
   }
-  for (const setter of declaration.setAccessors) if (!setter.isStatic && !isComputed(setter)) setters.add(jsName(setter));
-  for (const [key, getterType] of getters) {
-    if (setters.has(key)) continue;
+  for (const setter of declaration.setAccessors) if (!setter.isStatic && !isComputed(setter)) setters.add(nameOf(setter));
+  for (const [name, getterType] of getters) {
+    if (setters.has(name)) continue;
     const inherited = new Map<object, string>();
-    for (const parent of heritage.parents) collectSetters(parent.ir, parent.context, key, inherited, new Set());
-    if (inherited.size > 1 || [...inherited.values()].some((type) => type !== getterType)) result.add(key);
+    for (const parent of heritage.parents) collectSetters(parent.ir, parent.context, name, inherited, new Set());
+    if (inherited.size > 1 || [...inherited.values()].some((type) => type !== getterType)) result.add(name);
   }
   return result;
 }
 
-/** The nearest setter declarations for `key` along every heritage path, by declaration, with their Dart types. */
+/** The nearest setter declarations under a Dart name along every heritage path, by declaration, with their Dart types. */
 function collectSetters(
   declaration: Declaration,
   context: JsEmitContext,
-  key: string,
+  name: string,
   into: Map<object, string>,
   seen: Set<Declaration>,
 ): void {
   if (seen.has(declaration)) return;
   seen.add(declaration);
-  const property = declaration.properties.find((member) => !member.isStatic && !member.isReadonly && !isComputed(member) && jsName(member) === key);
+  const property = declaration.properties.find((member) => !member.isStatic && !member.isReadonly && !isComputed(member) && instanceName(member, context) === name);
   if (property) {
     into.set(property, propertyEmitted(property, context).text);
     return;
   }
-  const setter = declaration.setAccessors.find((member) => !member.isStatic && !isComputed(member) && jsName(member) === key);
+  const setter = declaration.setAccessors.find((member) => !member.isStatic && !isComputed(member) && instanceName(member, context) === name);
   if (setter) {
     into.set(setter, emitType(setter.parameter.type, context));
     return;
@@ -982,13 +1072,14 @@ function collectSetters(
     const project = projectParent(parent, context);
     if (!project) continue;
     const parentContext = withSubstitution({ ...context, scope: new Map(context.scope) }, project.ir.typeParams, project.type.genericArgs, context);
-    collectSetters(project.ir, parentContext, key, into, seen);
+    collectSetters(project.ir, parentContext, name, into, seen);
   }
 }
 
-function emitRedeclared(members: readonly Member[], owner: Owner): void {
+function emitRedeclared(members: readonly Member[], type: Owner): void {
   const setters = new Set(members.filter((entry) => entry.kind === "setter").map((entry) => entry.member));
   for (const entry of members) {
+    const owner: Owner = { ...type, restated: entry.restated };
     const context: JsEmitContext = { ...entry.context, shadowed: owner.context.shadowed, needs: owner.context.needs };
     switch (entry.kind) {
       case "property":
@@ -1007,6 +1098,9 @@ function emitRedeclared(members: readonly Member[], owner: Owner): void {
       case "index":
         emitIndexSignatures(entry.member as IRIndexSignatures[], owner, context);
         break;
+      case "call":
+        emitCallSignatures(entry.member as IRInterface, owner, context);
+        break;
     }
   }
 }
@@ -1017,7 +1111,7 @@ function memberDartNames(declaration: Declaration, context: JsEmitContext, inclu
   if (seen.has(declaration)) return names;
   seen.add(declaration);
   const add = (members: readonly (IRBindingName & { isStatic?: boolean })[]) => {
-    for (const member of members) if (includeStatic || !member.isStatic) names.add(dartName(member));
+    for (const member of members) if (includeStatic || !member.isStatic) names.add(resolveMemberName(member, context));
   };
   add(declaration.properties);
   add(declaration.methods);
@@ -1030,9 +1124,24 @@ function memberDartNames(declaration: Declaration, context: JsEmitContext, inclu
   return names;
 }
 
-/** Instance member Dart names a static must not take: the type's own and its supertypes'. */
+/** Instance member Dart names a static must not take: the type's own and its supertypes', `Object` names as they are written. */
 function instanceNames(declaration: Declaration, context: JsEmitContext): Set<string> {
-  return memberDartNames(declaration, context, false);
+  const names = memberDartNames(declaration, context, false);
+  if (![...OBJECT_MEMBERS].some((name) => names.has(name))) return names;
+  const seen = new Set<Declaration>();
+  const visit = (owner: Declaration): void => {
+    if (seen.has(owner)) return;
+    seen.add(owner);
+    for (const members of allOwnMembers(owner, context).values()) {
+      for (const member of members) names.add(emittedName(member, context));
+    }
+    for (const parent of parentsOf(owner)) {
+      const project = projectParent(parent, context);
+      if (project) visit(project.ir);
+    }
+  };
+  visit(declaration);
+  return names;
 }
 
 /** A context mapping a declaration's type parameters to `JSAny?`, for its statics. */
@@ -1687,7 +1796,7 @@ export function emitAugmentation(facet: SymbolFacet, context: JsEmitContext): Em
   const declaration = facet.ir as IRInterface | IRClass;
   const identity = declaration.hostAugmentation!;
   const mapped = jsMapping(identity);
-  const name = `${dartName(declaration)}Augment`;
+  const name = companion(context, `${dartName(declaration)}Augment`);
   const diagnostics: EmitDiagnostic[] = [];
   const label = mapped ? (mapped.library === GENERATED_LIBRARY ? `the generated ${mapped.name}` : `${mapped.name} from ${mapped.library}`) : "JSObject";
   const unsupported = (what: string) =>
@@ -1737,7 +1846,11 @@ export function emitAugmentation(facet: SymbolFacet, context: JsEmitContext): Em
     getAccessors: instance(declaration.getAccessors, "accessor"),
     setAccessors: instance(declaration.setAccessors, "accessor"),
   };
-  const shadowed = new Set([...members.properties, ...members.methods, ...members.getAccessors, ...members.setAccessors].map(dartName));
+  const shadowed = new Set(
+    [...members.properties, ...members.methods, ...members.getAccessors, ...members.setAccessors].map((member) =>
+      resolveMemberName(member, inner),
+    ),
+  );
   const scoped: JsEmitContext = { ...inner, shadowed };
   const owner: Owner = {
     dartName: name,

@@ -1,6 +1,7 @@
 # Findings register
 
 Every finding of the two v1 release audits ([01-closing](audits/01-closing-17e8aa9/README.md), [02-release](audits/02-release-17e8aa9/README.md)) at baseline `17e8aa9` (plus VFY-NNN from the verification and PLN-NNN found by the planner), the release-level independent audit ([03-release](audits/03-release-62f9beb/README.md)) at `62f9beb` (`REL-001`–`REL-015`),
+the `2.0.0` release audit ([04-release](audits/04-release-7f6e6e8/README.md)) at `7f6e6e8` (`RC2-001`–`RC2-024`), its closing audit ([05-closing](audits/05-closing-01ceeb2/README.md)) at `01ceeb2` (`CL5-001`–`CL5-010`),
 plus the open pre-D3 finding `T-11` from the [stage register](stage-register/FINDINGS.md), with planner triage. The brief or fix round that resolves a finding updates its row at merge; closing audits check
 each row.
 
@@ -37,7 +38,7 @@ each row.
 | `CA-17` | CI installs Dart `stable` while the analyzer baseline is an exact census for Dart 3.13 | low | Qualified | T | HD-08 | HG-1 | Fixed (HG-1) |
 | `CA-18` | CI hardening: actions pinned to mutable tags and no explicit `permissions:` | low | Agree | T | — | HG-1 | Fixed (HG-1) |
 | `CA-19` | Lockfile pins dev tooling with critical advisories (Vitest UI arbitrary file read/execute, tinypool RCE gadgets) | medium | Agree | T | HD-12 | HG-1 | Fixed (HG-1) |
-| `CA-20` | Production transitive glob libraries carry high ReDoS advisories | low | Agree | A | HD-12 | HG-1 | Fixed (HG-1): 0 critical/high; 1 moderate remains (`minimatch` GHSA-g3hv-75wg-m249 via `ts-morph > @ts-morph/common`, patched only in 11.x while the dependent declares `^10`; reach A, input globs only; recorded per HD-12, revisit when ts-morph widens the range) |
+| `CA-20` | Production transitive glob libraries carry high ReDoS advisories | low | Agree | A | HD-12 | HG-1 | Fixed (HG-1): 0 critical/high; 1 moderate remains (`minimatch` GHSA-g3hv-75wg-m249 via `ts-morph > @ts-morph/common`, patched only in 11.x while the dependent declares `^10`; reach A, input globs only; recorded per HD-12, revisit when ts-morph widens the range). The trigger fired and HG-11 (`RC2-021`) cleared it |
 | `CA-21` | Documented gate numbers drifted from measured values | low | Agree | D | — | HG-8 | Fixed (HG-8) |
 | `CA-22` | Finding registry integrity: `X-16` is assigned to two different findings; `Where` columns point to deleted files | low | Qualified | D | — | HG-8 | Fixed (HG-8) |
 | `CA-23` | Several registered fixes work but have no regression test. Mutation re-run: reverting P-18 or E-20 fails the normal suite (conformance `type_aliases`/2.5, Leaflet smoke); only E-44's diagnostic and the misnamed optional-parameter test are uncovered | low | Qualified | T | — | HG-8 | Fixed (HG-8) |
@@ -106,5 +107,42 @@ each row.
 | `REL-013` | Overloaded leading-`_` barrel re-exports can drop overloads on collision | medium | Agree | M | D-34 | — | Deferred (revisit when a real package exports overloaded leading-`_` symbols colliding across a barrel; 0 occurrences across 26 real packages and 1,726-file stress corpus) |
 | `REL-014` | `WARNING UNUSED_IMPORT` on `interface JSObject` or `const enum` containing `".toJS"` in `js_interop` | low | Agree | R | D-34 | audit-03 fix round | Fixed (audit-03 fix round) |
 | `REL-015` | Stale `ROADMAP.md`, `docs/v2-real-packages.md`, `CHANGELOG.md:235`, `docs/architecture.md:112-115`, and `.github/workflows/ci.yml` missing `v2` | low | Agree | D | — | audit-03 fix round | Fixed (`c8562b7`, audit-03 fix round) |
+| `RC2-001` | --root-is-default silently binds <root>.<ClassName> instead of <root> on dual default+named exports | critical→high | Qualified | R | D-58 | HG-9 | Fixed (HG-9) |
+| `RC2-002` | Literal-keyed overloads (OVL) break barrel re-exports in dart:js_interop | high | Agree | R | D-57 | HG-9 | Fixed (HG-9) |
+| `RC2-003` | export default X / export = X barrels emit only the first facet, dropping overloads and dual-facet types (including in three) | high→medium | Qualified | R | D-59 | HG-9 | Fixed (HG-9) |
+| `RC2-004` | explicitExportOrigins (EXP-2a) keys by TS name instead of Dart names, dropping explicit re-exports of overloads, leading-_, and keywords | high→medium | Qualified | R | D-59 | HG-9 | Fixed (HG-9) |
+| `RC2-005` | js_interop literal-keyed overload naming can collide with the owner extension type's own name | high→low | Qualified | R | D-57 | HG-9 | Fixed (HG-9) |
+| `RC2-006` | js_interop inherited member conflict detection (D-50) still groups by JS key first, missing cross-key Dart name collisions | high→medium | Qualified | M | D-50 | HG-9 | Fixed (HG-9) |
+| `RC2-007` | mergeClassInterface (I-20) ignores isStatic and rejects public modifier, splitting valid TS merges into Box / Box_2 | high | Agree | R | D-60 | HG-9 | Fixed (HG-9) |
+| `RC2-008` | Watch mode violates D-16 when a symlinked dependency directory (node_modules/pkg) is removed while its target remains | high→medium | Qualified | R | D-16, D-51 | HG-11 | Fixed (HG-11) |
+| `RC2-009` | Watch mode StatementCache replays stale I-04 inferred types when a sibling value in the same file changes | high | Agree | R | D-16, D-53 | HG-11 | Fixed (HG-11) |
+| `RC2-010` | package:js overrideBounds (D-61) fails dart analyze and dart2js on 3-level chains, differing bounds, and missing bounds | high→medium | Qualified | R | D-61 | HG-10 | Fixed (HG-10) |
+| `RC2-011` | package:js widenToBound fails dart analyze and dart2js on nullable type arguments and non-conforming defaults | high→medium | Qualified | R | D-48 | HG-10 | Fixed (HG-10) |
+| `RC2-012` | package:js MEMBER_KIND_CONFLICT fails on 3-level chains, silently shadows existing JS$name, and over-renames overloads | high→medium | Qualified | R | D-49 | HG-10 | Fixed (HG-10) |
+| `RC2-013` | Path traversal in writeFiles and linkPackage, plus cross-drive Windows GeneratedFile.path escape | high→medium | Qualified | A | D-40 | HG-11 | Fixed (HG-11) |
+| `RC2-014` | Module-level mutable activeProgram in package:js emitter violates D-20 and retains ProgramIndex | medium | Agree | A | D-20 | HG-10 | Fixed (HG-10) |
+| `RC2-015` | Direct class extends cycle in package:js bypasses HERITAGE_CYCLE and fails Dart compilation | medium→low | Agree | M | D-48 | HG-10 | Fixed (HG-10) |
+| `RC2-016` | package:js planPublicNames silently drops BOUND_WIDENED diagnostics on renamed re-exports | medium→low | Agree | R | D-49 | HG-10 | Fixed (HG-10) |
+| `RC2-017` | I-04 (D-53) inferred-type lowering degrades bigint, null, undefined, and strict optional-property unions | medium | Agree | R | D-53 | HG-11 | Fixed (HG-11) |
+| `RC2-018` | OVL (D-57) keyLiterals fails to skip a parameter position with a single repeated literal | medium | Agree | R | D-57 | HG-9 | Fixed (HG-9) |
+| `RC2-019` | Path, identity, empty MemoryFileSystem, and Windows CLI path-display defects | medium→low | Agree | M | D-51 | HG-11 | Fixed (HG-11) |
+| `RC2-020` | User-facing README.md has three direct factual contradictions of 2.0.0 behavior | medium | Agree | D | HD-30 | HG-11 | Fixed (HG-11) |
+| `RC2-021` | Production minimatch@10.2.6 carries two moderate advisories (patchable via @ts-morph/common@0.29.1); devDependencies carry 1 critical and 2 high advisories | medium→low | Agree | A | HD-12 | HG-11 | Fixed (HG-11) |
+| `RC2-022` | Browser-bundle guard test test/api/package.test.ts:75 ignores side-effect and dynamic imports | low | Agree | T | — | HG-11 | Fixed (HG-11) |
+| `RC2-023` | Stale project, release, and milestone documentation across 12+ files | low | Agree | D | — | HG-11 | Fixed (HG-11) |
+| `RC2-024` | Dead exported functions left behind in src/ (reportGenerationFailures, runSemanticPass) | low | Agree | T | — | HG-11 | Fixed (HG-11) |
+| `VFY-003` | `package:js` output names an exported overloaded `_fn` as `_fn_1`, which Dart makes library-private, so no program can call it (since `1.0.0`) | medium | Agree | M | HD-30 | HG-9 | Fixed (HG-9) |
+| `VFY-004` | On Linux with Node 22, `-w` does not rebuild when a linked package is removed or put back: Node's own recursive watch does not report links there (Node 24 does). Found by CI on the HG-11 merge; the links' directories are now watched as well | medium | Agree | R | D-16, D-64 | HG-11 | Fixed (HG-11, follow-up) |
+| `CL5-001` | A renamed or overloaded export gets a made-up Dart name (`listen_click`, `g_1`) that hides another export of that name reached through `export *`; a same-file alias of that name is dropped | medium | Qualified | M | D-57, D-62, D-65 | HG-12 | Fixed (HG-12) |
+| `CL5-002` | A barrel that re-exports an overloaded `fn` beside a constant `fn_1` loses the constant and binds `fn_1` to `fn` | medium | Agree | M | D-62, D-65 | HG-12 | Fixed (HG-12) |
+| `CL5-003` | `dart:js_interop`: `toString()` and a member named `JS$toString` from two supertypes do not compile on the subtype | medium→low | Qualified | A | D-50 | HG-12 | Fixed (HG-12) |
+| `CL5-004` | Class and interface merge: a valid merge splits on an alias of `T \| undefined` or a `"null"` literal; `T[]` and `ReadonlyArray<T>` merge although TypeScript refuses | medium→low | Qualified | A | D-60 | HG-12 | Fixed (HG-12) |
+| `CL5-005` | `-w` misses the removal of a linked or plain folder outside `node_modules` when the project is opened through a symlink, and of a relatively imported linked folder on Linux with Node 22 | medium | Qualified | R | D-16, D-64 | HG-12 | Fixed (HG-12) |
+| `CL5-006` | `package:js`: a compatible `implements` is dropped below a renamed member, and a renamed accessor pair is reported twice | low | Qualified | A | D-49, D-63 | HG-12 | Fixed (HG-12) |
+| `CL5-007` | `export default NS` of a plain namespace writes an empty library | low | Agree | M | D-59, D-62 | HG-12 | Fixed (HG-12) |
+| `CL5-008` | An explicit export does not hide the star's export of that name when the two files spell its overloads differently (`on_click`, `on_1`) | low | Qualified | M | D-59, D-62, D-65 | HG-12 | Fixed (HG-12) |
+| `CL5-009` | Windows log lines: `/>` becomes `\>`, quoted paths and folders with spaces are not shown natively | low | Agree | M | D-40 | HG-12 | Fixed (HG-12) |
+| `CL5-010` | Outdated lines in the internal docs after HG-9 to HG-11 | low | Agree | D | HD-30 | HG-12 | Fixed (HG-12) |
+| `VFY-005` | On Linux with Node 22, `-w` ends with an uncaught error when a folder vanishes while Node reads it, as a package manager's temporary folders do: no watcher had an `error` listener (since `1.0.0`). Found by the release PR's checks | medium | Agree | R | D-16, D-64 | HG-12 | Fixed (HG-12, follow-up) |
 
-**Counts:** 88 rows = 48 prior distinct defects (3 high, 26 medium, 19 low) + 8 duplicates + `T-11` + 2 VFY + 14 PLN + 15 audit-03 `REL-001`–`REL-015` (1 critical, 7 high, 5 medium, 2 low). Open: 0 · Fixed: 77 (65 prior through `PLN-014`; audit-03 fix round: `REL-001`–`REL-009`, `REL-012`, `REL-014`, `REL-015`) · Deferred: 3 (`REL-010`, `REL-011`, `REL-013`) · Duplicate: 8 (`CA-10` and seven `DAR`); each duplicate closes with its twin. (Until HG-4 the prior count said 31 Open where 32 rows were Open; corrected 2026-11-23.)
+**Counts:** 125 rows: the 11 of audit 05 and its fix round (`CL5-001`–`CL5-010`, `VFY-005`: 4 medium, 7 low as verified; all fixed by HG-12), the 26 of audit 04 and its fix round (`RC2-001`–`RC2-024`, `VFY-003`, `VFY-004`: 4 high, 14 medium, 8 low as verified; all fixed by HG-9 to HG-11) and the 88 before it = 48 prior distinct defects (3 high, 26 medium, 19 low) + 8 duplicates + `T-11` + 2 VFY + 14 PLN + 15 audit-03 `REL-001`–`REL-015` (1 critical, 7 high, 5 medium, 2 low). Open: 0 · Fixed: 114 (the 11 of audit 05, the 26 of audit 04 and 77 before them: 65 prior through `PLN-014`; audit-03 fix round: `REL-001`–`REL-009`, `REL-012`, `REL-014`, `REL-015`) · Deferred: 3 (`REL-010`, `REL-011`, `REL-013`) · Duplicate: 8 (`CA-10` and seven `DAR`); each duplicate closes with its twin. (Until HG-4 the prior count said 31 Open where 32 rows were Open; corrected 2026-11-23.)

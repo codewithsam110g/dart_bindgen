@@ -45,6 +45,7 @@ done, a fresh, clean audit checks the fixes against [findings.md](findings.md).
 - **CA-NN** (closing audit), **DAR-NNN** (v1 release audit), and **REL-NNN** (combined v1 closing & v2 release audit
   `03-release-62f9beb`): the outside audits' findings, keeping their own IDs. `CA-32` and `CA-33` were added by the
   fresh-session verification of the v1 audits.
+- **RC2-NNN**: the `2.0.0` release audit `04-release-7f6e6e8`.
 - **Pre-D3 IDs** (`R- P- T- I- L- E- D- X- W-`): the stage register in [stage-register/](stage-register/README.md);
   its still-open findings are carried into [findings.md](findings.md) with their IDs unchanged (D-17).
 - **VFY-NNN**: new findings from the planner's verification.
@@ -61,6 +62,13 @@ closing & `1.1.0` release audit ([03-release-62f9beb](audits/03-release-62f9beb/
 `REL-013`) were deferred with explicit revisit triggers (88 total rows: 77 fixed, 3 deferred, 8 duplicate, 0 Open). The
 risks and suggestions `RS-NN` in [../issues.md](../issues.md) were triaged on 2026-12-13 (`RS-03`, `RS-05`, `RS-08`
 fixed; the remaining 19 deferred / documented as known limitations).
+
+**The `2.0.0` round (agreed with the user on 2026-12-25).** The fix set is every finding of
+[04-release-7f6e6e8](audits/04-release-7f6e6e8/README.md), `RC2-001`–`RC2-024`, plus `VFY-003` and `VFY-004` (found by CI after HG-11 was merged), all before `2.0.0` is
+published, because names and exports freeze there. It is done by HG-9, HG-10 and HG-11, and a closing audit by a fresh
+outside session checks the fixed code. That audit, [05-closing-01ceeb2](audits/05-closing-01ceeb2/README.md), raised
+`CL5-001`–`CL5-010` (none high). On the same day the user put all ten in the fix set, as HG-12, and chose to release after it
+without a further outside audit.
 
 ## Exit criteria
 
@@ -84,6 +92,10 @@ fixed; the remaining 19 deferred / documented as known limitations).
 | HG-6 | Name allocation | CA-04, CA-05, DAR-005, DAR-006, DAR-007, DAR-008, CA-25, PLN-005, PLN-008, PLN-010 | HD-28 | Done 2026-12-12 — [brief](milestones/HG-6.md) (also PLN-011, PLN-012) |
 | HG-7 | Watch state | CA-02, DAR-016, DAR-017, CA-15 | — | Done 2026-12-12 — [brief](milestones/HG-7.md) (CA-02 already fixed by HG-3 Phase B; proven here) |
 | HG-8 | Records, tests and docs; every documented number re-measured last | CA-21, CA-22, CA-23, CA-24, CA-27, CA-28, CA-29 | HD-09, HD-10, HD-29 | Done 2026-12-12 — [brief](milestones/HG-8.md) (also `PLN-013`, found by the HD-10 validator) |
+| HG-9 | `2.0.0` names, exports and merging, both outputs (high: RC2-001, RC2-002, RC2-007) | RC2-001 to RC2-007, RC2-018, VFY-003 | HD-30, D-62 | Done 2026-12-25 — [brief](milestones/HG-9.md) |
+| HG-10 | `2.0.0` `package:js` backend | RC2-010, RC2-011, RC2-012, RC2-014, RC2-015, RC2-016 | D-63 | Done 2026-12-25 — [brief](milestones/HG-10.md) |
+| HG-11 | `2.0.0` watch mode, API paths, inferred types, dependencies, docs and tests (high: RC2-009) | RC2-008, RC2-009, RC2-013, RC2-017, RC2-019 to RC2-024, VFY-004 | HD-30, D-64 | Done 2026-12-25 — [brief](milestones/HG-11.md) |
+| HG-12 | `2.0.0` last fixes, from the closing audit: barrel names, watch under symlinks, small gaps | CL5-001 to CL5-010, VFY-005 | D-65, D-66 | Done 2026-12-25 — [brief](milestones/HG-12.md) |
 
 Duplicates (`CA-10`, `DAR-004`, `DAR-012`, `DAR-014`, `DAR-018`, `DAR-019`, `DAR-020`, `DAR-022`) close with their twin
 in the same brief. `CA-33` was fixed at D3 adoption. Briefs are written one at a time with `/d3-brief HG-N`.

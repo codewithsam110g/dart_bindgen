@@ -1,7 +1,8 @@
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join, resolve } from "path";
+import { dirname, join, resolve } from "path";
 import { afterAll, describe, expect, test } from "vitest";
+import { toCorePath } from "../src/api/node";
 import { Transpiler } from "../src/transpiler";
 import { WatchBuild, WatchSession } from "../src/watch";
 import { LinkReport } from "../src/engine/phase/linkerPhase";
@@ -196,6 +197,20 @@ const EDITS: Edit[] = [
     apply: (text) => text.replace('  static "co-unt": number;\n', "  static count: number;\n").replace('  "lo-w",\n', "  Low,\n"),
     check: (dart) => expect(dart).not.toContain("$object"),
   },
+  // D-48: what a type keeps of its heritage, and what it calls a member, depends on the superclass in another file.
+  { name: "kinds: the root class gains a method", file: "base.d.ts", apply: replace("  feed(food: T, extra?: string): void;\n", "  feed(food: T, extra?: string): void;\n  describe(): string;\n") },
+  {
+    name: "kinds: a subclass in another file declares it as a property, which becomes JS$describe",
+    file: "derived.d.ts",
+    apply: replace("  bark(times?: number): string;\n", "  bark(times?: number): string;\n  describe: string;\n"),
+    check: (dart) => expect(dart).toContain("JS$describe"),
+  },
+  {
+    name: "kinds: the root class's member is a property too, so the subclass keeps its plain name",
+    file: "base.d.ts",
+    apply: replace("  describe(): string;\n", "  describe: string;\n"),
+    check: (dart) => expect(dart).not.toContain("JS$describe"),
+  },
 ];
 
 /**
@@ -262,6 +277,7 @@ describe("watch mode equals a cold compilation after every edit", () => {
     label: string,
     jsRoot?: string,
     target?: OutputTarget,
+    compareResolution?: boolean,
   ) {
     const options = { files, outDir, ...(jsRoot ? { jsRoot } : {}), ...(target ? { target } : {}) };
     const fresh = await new Transpiler(options).render();
@@ -281,6 +297,13 @@ describe("watch mode equals a cold compilation after every edit", () => {
       Object.fromEntries([...map].map(([path, file]) => [path, file.diagnostics]).sort());
     expect(diagnostics(build.files), `${label}: backend diagnostics`).toEqual(diagnostics(fresh.files));
     expect(build.analysis.generation, `${label}: generation diagnostics`).toEqual(fresh.analysis.generation);
+    // I-11: a file leaving or joining the program is visible in the resolution
+    // report too — the dependency lists and the unresolved references.
+    if (compareResolution) {
+      expect(canonical(build.analysis.resolution), `${label}: resolution report`).toBe(
+        canonical(fresh.analysis.resolution),
+      );
+    }
   }
 
   /**
@@ -309,7 +332,7 @@ describe("watch mode equals a cold compilation after every edit", () => {
     }
   }
 
-  test("the scripted edit sequence", () => runScriptedEdits(), timeout(120_000));
+  test("the scripted edit sequence", () => runScriptedEdits("package:js"), timeout(120_000));
 
   test("the scripted edit sequence, dart:js_interop output", () => runScriptedEdits("js_interop"), timeout(120_000));
 
@@ -388,11 +411,11 @@ describe("watch mode equals a cold compilation after every edit", () => {
   }, timeout(120_000));
 
   test("export-list edits, with a root", async () => {
-    await runExportEdits("Root");
+    await runExportEdits("Root", "package:js");
   }, timeout(120_000));
 
   test("export-list edits, without a root", async () => {
-    await runExportEdits(undefined);
+    await runExportEdits(undefined, "package:js");
   }, timeout(120_000));
 
   test("export-list edits, dart:js_interop output, with a root", async () => {
@@ -745,7 +768,7 @@ describe("watch mode equals a cold compilation after every edit", () => {
       step.run();
       const build = await session.build(step.touched.map((name) => join(root, name)));
       await expectEquivalent(build, files, outDir, step.name);
-      const hasSupport = [...build.files.keys()].some((path) => path.endsWith("dartify_support.dart"));
+      const hasSupport = [...build.files.keys()].some((path) => path.endsWith("dart_bindgen_support.dart"));
       expect(hasSupport, `${step.name}: support library present`).toBe(step.support);
     }
   }, timeout(120_000));
@@ -778,7 +801,7 @@ describe("watch mode equals a cold compilation after every edit", () => {
     remove?: string[];
     check?: (dart: string) => void;
   }
-  async function runStateSteps(label: string, initial: Record<string, string>, inputs: string[], steps: StateStep[], tsconfig: boolean) {
+  async function runStateSteps(label: string, initial: Record<string, string>, inputs: string[], steps: StateStep[], tsconfig: boolean, target?: OutputTarget) {
     const root = mkdtempSync(join(tmpdir(), "dartify-differential-state-"));
     roots.push(root);
     for (const [name, content] of Object.entries(initial)) writeFileSync(join(root, name), content);
@@ -789,7 +812,7 @@ describe("watch mode equals a cold compilation after every edit", () => {
       tsConfigFilePath = join(root, "tsconfig.json");
       writeFileSync(tsConfigFilePath, JSON.stringify({ compilerOptions: { module: "esnext", moduleResolution: "bundler" } }));
     }
-    const options = { files, outDir, ...(tsConfigFilePath ? { tsConfigFilePath } : {}) };
+    const options = { files, outDir, ...(tsConfigFilePath ? { tsConfigFilePath } : {}), ...(target ? { target } : {}) };
     const session = new WatchSession(options);
     const equivalent = async (build: WatchBuild, step: string) => {
       const fresh = await new Transpiler(options).render();
@@ -849,9 +872,9 @@ describe("watch mode equals a cold compilation after every edit", () => {
         {
           name: "b gets its first declaration",
           write: { "b.d.ts": "export declare function save(p: Promise<number>): void;\n" },
-          check: (dart) => expect(dart).toContain("import 'dartify_support.dart' show Promise;"),
+          check: (dart) => expect(dart).toContain("import 'dart_bindgen_support.dart' show Promise;"),
         },
-        { name: "b is empty again", write: { "b.d.ts": "export {};\n" }, check: (dart) => expect(dart).not.toContain("dartify_support") },
+        { name: "b is empty again", write: { "b.d.ts": "export {};\n" }, check: (dart) => expect(dart).not.toContain("dart_bindgen_support") },
       ],
     ],
     [
@@ -894,7 +917,9 @@ describe("watch mode equals a cold compilation after every edit", () => {
   )(
     "watch state: %s (tsconfig: %s)",
     async (label, tsconfig, initial, inputs, steps) => {
-      await runStateSteps(label, initial, inputs, steps, tsconfig);
+      // The steps' checks spell package:js output (`typedef Gfoo = dynamic;`,
+      // the support library's Promise), so the scenarios name it explicitly.
+      await runStateSteps(label, initial, inputs, steps, tsconfig, "package:js");
     },
     timeout(60_000),
   );
@@ -930,6 +955,808 @@ describe("watch mode equals a cold compilation after every edit", () => {
     await expectEquivalent(await session.build([join(root, "a.d.ts")]), files, outDir, "primitive alias -> object", undefined, "js_interop");
     write("a.d.ts", "export interface Foo { x: number; }\nexport type Id = string | null;\n");
     await expectEquivalent(await session.build([join(root, "a.d.ts")]), files, outDir, "object alias -> nullable primitive", undefined, "js_interop");
+  }, timeout(60_000));
+
+  /**
+   * I-09: a symlinked input is read once, so a watch session over it behaves
+   * exactly like one over plain paths — every rebuild equals a cold build
+   * (D-16). Skipped with a reason where the platform cannot create symlinks.
+   */
+  const symlinkReason = (() => {
+    const probe = mkdtempSync(join(realpathSync(tmpdir()), "dartify-differential-symlink-probe-"));
+    roots.push(probe);
+    try {
+      mkdirSync(join(probe, "target"), { recursive: true });
+      symlinkSync(join(probe, "target"), join(probe, "link"));
+      return undefined;
+    } catch (error) {
+      return `the platform cannot create symlinks: ${(error as Error).message}`;
+    }
+  })();
+  test.skipIf(symlinkReason !== undefined)(
+    `symlinked inputs: watch equals a cold build after every edit${symlinkReason ? ` (skipped: ${symlinkReason})` : ""}`,
+    async () => {
+      const root = mkdtempSync(join(realpathSync(tmpdir()), "dartify-differential-symlink-"));
+      roots.push(root);
+      mkdirSync(join(root, "real"), { recursive: true });
+      cpSync(FIXTURE, join(root, "real"), { recursive: true });
+      symlinkSync(join(root, "real"), join(root, "link"));
+      const files = INPUTS.map((name) => join(root, "link", name));
+      const outDir = join(root, "out");
+      const session = new WatchSession({ files, outDir });
+
+      await expectEquivalent(await session.build(), files, outDir, "symlinked initial build");
+      // A contiguous prefix of the scripted edits, applied through the link.
+      for (const edit of EDITS.slice(0, 6)) {
+        const path = join(root, "link", edit.file);
+        expect(existsSync(path), edit.name).toBe(true);
+        writeFileSync(path, edit.apply(readFileSync(path, "utf8")));
+        const build = await session.build([path]);
+        await expectEquivalent(build, files, outDir, `symlinked: ${edit.name}`);
+      }
+    },
+    timeout(120_000),
+  );
+
+  /**
+   * I-09's shape in watch mode: the input references a sibling, the sibling
+   * references it back, and the input is given through a symlink. Before the
+   * fix the file was read under both spellings, so an edit refreshed one
+   * copy and left the other stale; every rebuild must still equal a cold
+   * build (D-16).
+   */
+  test.skipIf(symlinkReason !== undefined)(
+    `a symlinked reference pair: watch equals a cold build after an edit${symlinkReason ? ` (skipped: ${symlinkReason})` : ""}`,
+    async () => {
+      const root = mkdtempSync(join(realpathSync(tmpdir()), "dartify-differential-symlink-pair-"));
+      roots.push(root);
+      mkdirSync(join(root, "real"), { recursive: true });
+      writeFileSync(
+        join(root, "real/main.d.ts"),
+        `/// <reference types="./dep" />
+
+declare namespace App {
+  interface Image {
+    setSize(width: number): void;
+    bounds: { left: number };
+  }
+}
+`,
+      );
+      writeFileSync(
+        join(root, "real/dep.d.ts"),
+        `/// <reference types="./main" />
+
+declare namespace AppDep {
+  interface Marker {
+    tag: string;
+  }
+}
+`,
+      );
+      symlinkSync(join(root, "real"), join(root, "link"));
+      const files = [join(root, "link/main.d.ts")];
+      const outDir = join(root, "out");
+      const session = new WatchSession({ files, outDir });
+
+      await expectEquivalent(await session.build(), files, outDir, "reference-pair initial build");
+      const path = files[0];
+      writeFileSync(
+        path,
+        readFileSync(path, "utf8").replace("    setSize(width: number): void;\n", "    setSize(width: number): void;\n    extra: number;\n"),
+      );
+      const build = await session.build([path]);
+      await expectEquivalent(build, files, outDir, "reference-pair member added");
+      // One read of the file: the member is declared once, not doubled.
+      const dart = [...build.files.values()].map((file) => file.content).join("\n");
+      expect(dart.match(/setSize\(/g)).toHaveLength(1);
+    },
+    timeout(120_000),
+  );
+
+  /**
+   * I-11: every way a file leaves or joins the program (P6). Each scenario is
+   * a watch session whose edits delete a dependency, drop a reference, rename
+   * a file, create one or delete an input; every rebuild is compared with a
+   * cold build of the same files — every Dart output byte for byte, the
+   * resolution report, the linked IR, the link report and the export graph
+   * (D-16). A dependency that leaves must leave the session's file set, as a
+   * cold build of the same files never sees it; a reference removed while its
+   * file stays must drop the file from the program.
+   */
+  interface LeaveJoinStep {
+    name: string;
+    /** Files or directories created or replaced before the rebuild, root-relative. */
+    write?: Record<string, string>;
+    /** Files or directories deleted before the rebuild, root-relative; a link is removed, not its target. */
+    remove?: string[];
+    /** Symbolic links made before the rebuild (after `remove`): link to target, both root-relative. */
+    link?: Record<string, string>;
+    /** The changed paths a watcher would report, root-relative. */
+    changed: string[];
+    /** The inputs a cold build of the same disk state is given; defaults to the scenario's. */
+    inputs?: string[];
+    check?: (dart: string, build: WatchBuild) => void;
+  }
+
+  async function runLeaveJoin(
+    label: string,
+    initial: Record<string, string>,
+    inputs: string[],
+    steps: LeaveJoinStep[],
+    setup?: (root: string) => void,
+  ) {
+    const root = mkdtempSync(join(tmpdir(), "dartify-differential-leave-join-"));
+    roots.push(root);
+    setup?.(root);
+    for (const [name, content] of Object.entries(initial)) {
+      mkdirSync(dirname(join(root, name)), { recursive: true });
+      writeFileSync(join(root, name), content);
+    }
+    const files = inputs.map((name) => join(root, name));
+    const outDir = join(root, "out");
+    const session = new WatchSession({ files, outDir });
+    await expectEquivalent(await session.build(), files, outDir, `${label}: initial build`, undefined, undefined, true);
+    for (const step of steps) {
+      for (const [name, content] of Object.entries(step.write ?? {})) {
+        mkdirSync(dirname(join(root, name)), { recursive: true });
+        writeFileSync(join(root, name), content);
+      }
+      for (const name of step.remove ?? []) rmSync(join(root, name), { recursive: true, force: true });
+      for (const [name, target] of Object.entries(step.link ?? {})) symlinkSync(join(root, target), join(root, name));
+      const build = await session.build(step.changed.map((name) => join(root, name)));
+      const coldFiles = (step.inputs ?? inputs).map((name) => join(root, name));
+      await expectEquivalent(build, coldFiles, outDir, `${label}: ${step.name}`, undefined, undefined, true);
+      step.check?.([...build.files.values()].map((file) => file.content).join("\n"), build);
+    }
+  }
+
+  const DEP_MODULE = "export interface Marker {\n  tag: string;\n}\n";
+  const DEP_NAMESPACE = "declare namespace AppDep {\n  interface Marker {\n    tag: string;\n  }\n}\n";
+
+  /**
+   * I-11's deletion forms. Before the fix, a dependency that was not an input
+   * had no canonical identity cached when it was deleted — a file system
+   * cannot realpath a path that no longer exists — so the session looked the
+   * project up with a spelling it did not know, never removed the file, and
+   * the long-lived program kept reaching it through the resolution it cached
+   * while the file was there: its library stayed in the output and the file
+   * set while a cold build of the same files wrote only the rest.
+   */
+  test("a dependency reached by import leaves the program when it is deleted", async () => {
+    await runLeaveJoin(
+      "delete-import",
+      {
+        "dep.d.ts": DEP_MODULE,
+        "main.d.ts": `import { Marker } from "./dep";\nexport declare function use(m: Marker): Marker;\n`,
+      },
+      ["main.d.ts"],
+      [{ name: "dep deleted", remove: ["dep.d.ts"], changed: ["dep.d.ts"] }],
+    );
+  }, timeout(60_000));
+
+  test("a dependency reached by export … from leaves the program when it is deleted", async () => {
+    await runLeaveJoin(
+      "delete-export",
+      {
+        "dep.d.ts": DEP_MODULE,
+        "main.d.ts": `export { Marker } from "./dep";\nexport declare function note(): string;\n`,
+      },
+      ["main.d.ts"],
+      [{ name: "dep deleted", remove: ["dep.d.ts"], changed: ["dep.d.ts"] }],
+    );
+  }, timeout(60_000));
+
+  test("a dependency reached by an import(\"…\") type leaves the program when it is deleted", async () => {
+    await runLeaveJoin(
+      "delete-import-type",
+      {
+        "dep.d.ts": DEP_MODULE,
+        "main.d.ts": `export declare function use(m: import("./dep").Marker): import("./dep").Marker;\n`,
+      },
+      ["main.d.ts"],
+      [{ name: "dep deleted", remove: ["dep.d.ts"], changed: ["dep.d.ts"] }],
+    );
+  }, timeout(60_000));
+
+  test("a dependency reached by a top-level import x = require() leaves the program when it is deleted", async () => {
+    await runLeaveJoin(
+      "delete-import-equals",
+      {
+        "dep.d.ts": DEP_NAMESPACE,
+        "main.d.ts": `import x = require("./dep");\nexport declare function use(m: AppDep.Marker): AppDep.Marker;\n`,
+      },
+      ["main.d.ts"],
+      [{ name: "dep deleted", remove: ["dep.d.ts"], changed: ["dep.d.ts"] }],
+    );
+  }, timeout(60_000));
+
+  /**
+   * The I-11 row's related gap: the `sourceFile.imports` list the pruning
+   * walks omits a nested `import x = require()`. The compiler itself never
+   * adds a file reached only through such a specifier (its own file-adding
+   * pass walks the same list), so neither build has the file: the edit pins
+   * that equality, and the report names the specifier unresolved either way.
+   */
+  test("a nested import x = require() in declare module never joins the program", async () => {
+    await runLeaveJoin(
+      "nested-import-equals",
+      {
+        "dep.d.ts": DEP_NAMESPACE,
+        "main.d.ts": `declare module "m" {\n  import x = require("./dep");\n  export = x;\n}\n`,
+      },
+      ["main.d.ts"],
+      [{ name: "dep deleted", remove: ["dep.d.ts"], changed: ["dep.d.ts"] }],
+    );
+  }, timeout(60_000));
+
+  test("a dependency reached by a /// <reference path> leaves the program when it is deleted", async () => {
+    await runLeaveJoin(
+      "delete-reference-path",
+      {
+        "dep.d.ts": DEP_NAMESPACE,
+        "main.d.ts": `/// <reference path="./dep.d.ts" />\nexport declare function use(m: AppDep.Marker): AppDep.Marker;\n`,
+      },
+      ["main.d.ts"],
+      [{ name: "dep deleted", remove: ["dep.d.ts"], changed: ["dep.d.ts"] }],
+    );
+  }, timeout(60_000));
+
+  /** The I-11 case itself: the directive form the issue was found through. */
+  test("a dependency reached by a relative /// <reference types> leaves the program when it is deleted", async () => {
+    await runLeaveJoin(
+      "delete-reference-types",
+      {
+        "dep.d.ts": DEP_NAMESPACE,
+        "main.d.ts": `/// <reference types="./dep" />\nexport declare function use(m: AppDep.Marker): AppDep.Marker;\n`,
+      },
+      ["main.d.ts"],
+      [{ name: "dep deleted", remove: ["dep.d.ts"], changed: ["dep.d.ts"] }],
+    );
+  }, timeout(60_000));
+
+  test("a package dependency reached by /// <reference types> leaves the program when it is deleted", async () => {
+    await runLeaveJoin(
+      "delete-reference-types-package",
+      {
+        "node_modules/pkg/package.json": JSON.stringify({ name: "pkg", version: "1.0.0", types: "index.d.ts" }),
+        "node_modules/pkg/index.d.ts": DEP_NAMESPACE,
+        "main.d.ts": `/// <reference types="pkg" />\nexport declare function use(m: AppDep.Marker): AppDep.Marker;\n`,
+      },
+      ["main.d.ts"],
+      [
+        {
+          name: "the package deleted",
+          remove: ["node_modules/pkg"],
+          changed: ["node_modules/pkg/index.d.ts"],
+        },
+      ],
+    );
+  }, timeout(60_000));
+
+  /**
+   * A reference removed by an edit while its file stays: the file must leave
+   * the program, as a cold build of the edited file never reaches it.
+   */
+  test("a reference removed by an edit while its file stays drops the file from the program", async () => {
+    await runLeaveJoin(
+      "edit-remove-reference",
+      {
+        "dep.d.ts": DEP_NAMESPACE,
+        "main.d.ts": `/// <reference types="./dep" />\n/// <reference path="./dep.d.ts" />\nimport x = require("./dep");\nexport declare function use(m: AppDep.Marker): AppDep.Marker;\n`,
+      },
+      ["main.d.ts"],
+      [
+        {
+          name: "the references removed, dep still on disk",
+          write: {
+            "main.d.ts": `export declare function use(m: AppDep.Marker): AppDep.Marker;\n`,
+          },
+          changed: ["main.d.ts"],
+        },
+      ],
+    );
+  }, timeout(60_000));
+
+  test("a renamed file leaves its old identity and joins under the new one", async () => {
+    await runLeaveJoin(
+      "rename-dep",
+      {
+        "dep.d.ts": DEP_NAMESPACE,
+        "main.d.ts": `/// <reference types="./dep" />\nexport declare function use(m: AppDep.Marker): AppDep.Marker;\n`,
+      },
+      ["main.d.ts"],
+      [
+        {
+          name: "dep renamed to dep2, the reference updated",
+          write: { "dep2.d.ts": DEP_NAMESPACE, "main.d.ts": `/// <reference types="./dep2" />\nexport declare function use(m: AppDep.Marker): AppDep.Marker;\n` },
+          remove: ["dep.d.ts"],
+          changed: ["dep.d.ts", "dep2.d.ts", "main.d.ts"],
+        },
+      ],
+    );
+  }, timeout(60_000));
+
+  test("a file that appears makes the pending reference resolve (DAR-016)", async () => {
+    await runLeaveJoin(
+      "appear-resolves",
+      { "main.d.ts": `import { Marker } from "./dep";\nexport declare function use(m: Marker): Marker;\n` },
+      ["main.d.ts"],
+      [{ name: "dep appears", write: { "dep.d.ts": DEP_MODULE }, changed: ["dep.d.ts"] }],
+    );
+  }, timeout(60_000));
+
+  test("an input is deleted", async () => {
+    await runLeaveJoin(
+      "delete-input",
+      { "a.d.ts": "export declare function fa(): number;\n", "b.d.ts": "export declare function fb(): string;\n" },
+      ["a.d.ts", "b.d.ts"],
+      [{ name: "a deleted", remove: ["a.d.ts"], changed: ["a.d.ts"], inputs: ["b.d.ts"] }],
+    );
+  }, timeout(60_000));
+
+  /**
+   * D-51's shape in the deletion case: the inputs are spelled through a
+   * symlinked directory, so a deleted file's given spelling is not the
+   * canonical identity the project knows it by. Before the fix the session
+   * could not resolve that identity once the file was gone (I-11).
+   */
+  test.skipIf(symlinkReason !== undefined)(
+    `a dependency under a symlinked spelling leaves the program when it is deleted${symlinkReason ? ` (skipped: ${symlinkReason})` : ""}`,
+    async () => {
+      await runLeaveJoin(
+        "symlinked-delete",
+        {
+          "real/dep.d.ts": DEP_NAMESPACE,
+          "real/main.d.ts": `/// <reference types="./dep" />\nexport declare function use(m: AppDep.Marker): AppDep.Marker;\n`,
+        },
+        ["link/main.d.ts"],
+        [{ name: "dep deleted through the link", remove: ["link/dep.d.ts"], changed: ["link/dep.d.ts"] }],
+        (root) => {
+          mkdirSync(join(root, "real"), { recursive: true });
+          symlinkSync(join(root, "real"), join(root, "link"));
+        },
+      );
+    },
+    timeout(60_000),
+  );
+
+  /**
+   * I-04 (D-53): a declaration written with an initializer takes its type
+   * from the checker, which reads the file that declares the enum. Editing
+   * that file must move the dependent's output, not only equal a cold build.
+   */
+  test("an initializer's checker type follows the file it comes from (I-04, D-53)", async () => {
+    await runLeaveJoin(
+      "inferred-type",
+      {
+        "kind.d.ts": "export enum Kind {\n  A,\n  B,\n}\n",
+        "user.d.ts": `import { Kind } from "./kind";\nexport declare const mode = Kind.A;\n`,
+      },
+      ["kind.d.ts", "user.d.ts"],
+      [
+        {
+          name: "the enum becomes a string enum",
+          write: { "kind.d.ts": `export enum Kind {\n  A = "a",\n  B = "b",\n}\n` },
+          changed: ["kind.d.ts"],
+          check: (dart) => expect(dart).toContain("String get mode"),
+        },
+        {
+          name: "the enum is numeric again, with a member added",
+          write: { "kind.d.ts": "export enum Kind {\n  A,\n  B,\n  C,\n}\n" },
+          changed: ["kind.d.ts"],
+          check: (dart) => expect(dart).toContain("num get mode"),
+        },
+      ],
+    );
+  }, timeout(60_000));
+
+  /**
+   * HG-9: a barrel spells the names the declaring library writes, so an edit
+   * that only renames an overload there moves every kind of barrel of it.
+   */
+  test("barrels follow the overload names of the library they re-export (RC2-002, RC2-003)", async () => {
+    const overloads = (first: string, second: string) =>
+      `export declare function on(e: ${first}): void;\nexport declare function on(e: ${second}): void;\n`;
+    await runLeaveJoin(
+      "overload-names",
+      {
+        "a.d.ts": overloads('"click"', '"hover"'),
+        "b.d.ts": overloads('"click"', '"leave"'),
+        "named.d.ts": 'export { on } from "./a";\n',
+        "renamed.d.ts": 'export { on as listen } from "./a";\n',
+        "assigned.d.ts": 'import { on } from "./a";\nexport default on;\n',
+        "explicit.d.ts": 'export * from "./b";\nexport { on } from "./a";\n',
+      },
+      ["a.d.ts", "b.d.ts", "named.d.ts", "renamed.d.ts", "assigned.d.ts", "explicit.d.ts"],
+      [
+        {
+          name: "a literal changes",
+          write: { "a.d.ts": overloads('"click"', '"drag"') },
+          changed: ["a.d.ts"],
+          check: (dart) => {
+            expect(dart.match(/show on_click, on_drag;/g)).toHaveLength(3);
+            expect(dart).toContain("external void listen_drag(");
+          },
+        },
+        {
+          name: "the literals go",
+          write: { "a.d.ts": overloads("number", "string") },
+          changed: ["a.d.ts"],
+          check: (dart) => expect(dart.match(/show on_1, on_2;/g)).toHaveLength(3),
+        },
+        {
+          name: "a class with a static bound beside it takes the name",
+          write: {
+            "a.d.ts": "declare class Base {\n  id(): void;\n}\nexport declare class on extends Base {\n  static id(): void;\n}\n",
+          },
+          changed: ["a.d.ts"],
+          check: (dart) => expect(dart.match(/show on, on_id;/g)).toHaveLength(3),
+        },
+      ],
+    );
+  }, timeout(60_000));
+
+  /** RC2-007: whether two halves merge depends on an alias of their own file, never on one a rebuild may not see. */
+  test("a merge that compares an alias follows edits of it, in its own file and in another", async () => {
+    const box = "export declare class Box {\n  a: Text;\n}\nexport interface Box {\n  a: string;\n}\n";
+    await runLeaveJoin(
+      "merge-alias",
+      {
+        "own.d.ts": `type Text = string;\n${box}`,
+        "alias.d.ts": "export type Text = string;\n",
+        "other.d.ts": `import { Text } from "./alias";\n${box}`,
+      },
+      ["own.d.ts", "alias.d.ts", "other.d.ts"],
+      [
+        { name: "the own alias changes", write: { "own.d.ts": `type Text = number;\n${box}` }, changed: ["own.d.ts"] },
+        { name: "the imported alias changes", write: { "alias.d.ts": "export type Text = number;\n" }, changed: ["alias.d.ts"] },
+        { name: "both are back", write: { "own.d.ts": `type Text = string;\n${box}`, "alias.d.ts": "export type Text = string;\n" }, changed: ["own.d.ts", "alias.d.ts"] },
+      ],
+    );
+  }, timeout(60_000));
+
+  /**
+   * D-53 in watch mode: a type taken from an initializer (or `typeof`, or a
+   * computed enum value) is the checker's answer about *other* declarations,
+   * so it can move while the statement's own text does not. One edit per way
+   * of reading, each with a chain where there is one.
+   */
+  const READS: { name: string; reader: string; says: [before: string, after: string] }[] = [
+    { name: "a property", reader: "export declare class Box { readonly x = V; }", says: ["num get x", "String get x"] },
+    { name: "a variable", reader: "export declare const x = V;", says: ["num get x", "String get x"] },
+    { name: "a chain of variables", reader: "export declare const w = V;\nexport declare const y = w;\nexport declare const x = y;", says: ["num get x", "String get x"] },
+    { name: "a parameter", reader: "export declare function f(x = V): void;", says: ["num? x", "String? x"] },
+    { name: "a constructor parameter", reader: "export declare class Box { constructor(x = V); }", says: ["num? x", "String? x"] },
+    { name: "an enum member", reader: "export declare enum E { A = V }\nexport declare const x = E.A;", says: ["static num get A", "static String get A"] },
+    { name: "typeof", reader: "export declare const x: typeof V;", says: ["num get x", "String get x"] },
+  ];
+  test.each(READS)("the type read by $name follows the value in the same file (D-53)", async ({ name, reader, says }) => {
+    await runLeaveJoin(
+      `same-file ${name}`,
+      { "a.d.ts": `export declare const V = 1;\n${reader}\n` },
+      ["a.d.ts"],
+      [
+        {
+          name: "the value becomes a string",
+          write: { "a.d.ts": `export declare const V = "hello";\n${reader}\n` },
+          changed: ["a.d.ts"],
+          check: (dart) => expect(dart).toContain(says[1]),
+        },
+        {
+          name: "and a number again",
+          write: { "a.d.ts": `export declare const V = 1;\n${reader}\n` },
+          changed: ["a.d.ts"],
+          check: (dart) => expect(dart).toContain(says[0]),
+        },
+      ],
+    );
+  }, timeout(60_000));
+
+  /** What a value's type can hang on besides another value: each of these statements is not value-like. */
+  const SOURCES: { name: string; source: (type: string) => string; reader: string }[] = [
+    { name: "a function's return type", source: (t) => `export declare function g(): ${t};`, reader: "export declare const x = g();" },
+    { name: "an interface's member", source: (t) => `export interface I { p: ${t} }\nexport declare const i: I;`, reader: "export declare const x = i.p;" },
+    { name: "a type alias", source: (t) => `export type T = ${t};\nexport declare const i: T;`, reader: "export declare const x = i;" },
+  ];
+  test.each(SOURCES)("an initializer's type follows $name (D-53)", async ({ name, source, reader }) => {
+    await runLeaveJoin(
+      `source ${name}`,
+      { "a.d.ts": `${source("number")}\n${reader}\n` },
+      ["a.d.ts"],
+      [
+        {
+          name: "the type becomes string",
+          write: { "a.d.ts": `${source("string")}\n${reader}\n` },
+          changed: ["a.d.ts"],
+          check: (dart) => expect(dart).toContain("String get x"),
+        },
+      ],
+    );
+  }, timeout(60_000));
+
+  test("an intersection the checker reduces to never follows the alias it names", async () => {
+    const source = (a: string) => `export type A = ${a};\nexport declare function f(x: A & number): void;\n`;
+    await runLeaveJoin("intersection", { "a.d.ts": source("string") }, ["a.d.ts"], [
+      { name: "the intersection can now be inhabited", write: { "a.d.ts": source("number") }, changed: ["a.d.ts"] },
+      { name: "and is never again", write: { "a.d.ts": source("string") }, changed: ["a.d.ts"] },
+    ]);
+  }, timeout(60_000));
+
+  test("an import that changes its source rebinds the statements that use the name", async () => {
+    const source = (from: string) => `import { T } from "./${from}";\nexport declare function f(x: T): void;\n`;
+    await runLeaveJoin(
+      "import-retarget",
+      {
+        "a.d.ts": source("b"),
+        "b.d.ts": "export interface T { b: string }\n",
+        "c.d.ts": "export interface T { c: string }\n",
+      },
+      ["a.d.ts", "b.d.ts", "c.d.ts"],
+      [{ name: "T now comes from c", write: { "a.d.ts": source("c") }, changed: ["a.d.ts"] }],
+    );
+  }, timeout(60_000));
+
+  /** Across files the value's file need not change anything an importer names (D-16, D-53). */
+  test("an initializer's type follows a class member two imports away", async () => {
+    const leaf = (type: string) => `export declare class K { p: ${type}; }\n`;
+    await runLeaveJoin(
+      "two-hop",
+      {
+        "c.d.ts": leaf("number"),
+        "b.d.ts": `import { K } from "./c";\nexport declare const k: K;\n`,
+        "a.d.ts": `import { k } from "./b";\nexport declare const x = k.p;\n`,
+      },
+      ["a.d.ts", "b.d.ts", "c.d.ts"],
+      [
+        {
+          name: "the member becomes a string",
+          write: { "c.d.ts": leaf("string") },
+          changed: ["c.d.ts"],
+          check: (dart) => expect(dart).toContain("String get x"),
+        },
+      ],
+    );
+  }, timeout(60_000));
+
+  test("an initializer's type follows a module augmentation it does not import", async () => {
+    const augmentation = (type: string) =>
+      `import "./b";\ndeclare module "./b" {\n  interface I { p: ${type} }\n}\n`;
+    await runLeaveJoin(
+      "augmentation",
+      {
+        "b.d.ts": "export interface I { q: boolean }\nexport declare const i: I;\n",
+        "aug.d.ts": augmentation("number"),
+        "a.d.ts": `import { i } from "./b";\nexport declare const x = i.p;\n`,
+      },
+      ["a.d.ts", "aug.d.ts", "b.d.ts"],
+      [
+        {
+          name: "the augmented member becomes a string",
+          write: { "aug.d.ts": augmentation("string") },
+          changed: ["aug.d.ts"],
+          check: (dart) => expect(dart).toContain("String get x"),
+        },
+      ],
+    );
+  }, timeout(60_000));
+
+  test("an importer edited in the same batch as the value it reads is not replayed", async () => {
+    const value = (v: string) => `export declare const V = ${v};\n`;
+    const reader = (extra: string) => `import { V } from "./b";\nexport declare const x = V;\nexport declare const y: typeof V;\n${extra}`;
+    await runLeaveJoin(
+      "same-batch",
+      { "a.d.ts": reader(""), "b.d.ts": value("1") },
+      ["a.d.ts", "b.d.ts"],
+      [
+        {
+          name: "both files saved at once",
+          write: { "a.d.ts": reader("export declare function z(): void;\n"), "b.d.ts": value('"s"') },
+          changed: ["a.d.ts", "b.d.ts"],
+          check: (dart) => expect(dart).toContain("String get x"),
+        },
+      ],
+    );
+  }, timeout(60_000));
+
+  /**
+   * A dependency reached through a symbolic link, as pnpm and linked
+   * workspaces install one: removing, repointing or adding the link changes no
+   * file the session holds, and a watcher names the link, a path under it, or
+   * nothing that exists.
+   */
+  const LINKED = {
+    "store/one/index.d.ts": "export interface Dep { one: number; }\n",
+    "store/two/index.d.ts": "export interface Dep { two: string; }\n",
+    "proj/main.d.ts": `import { Dep } from "pkg";\nexport declare const d: Dep;\n`,
+  };
+  const linkPackageOne = (root: string) => {
+    mkdirSync(join(root, "proj/node_modules"), { recursive: true });
+    mkdirSync(join(root, "store/one"), { recursive: true });
+    symlinkSync(join(root, "store/one"), join(root, "proj/node_modules/pkg"));
+  };
+  const unlinked = (dart: string, build: WatchBuild) => {
+    expect(dart).not.toContain("get one");
+    expect(build.analysis.resolution.unresolved.map((issue) => issue.specifier)).toEqual(["pkg"]);
+    expect(build.files.size).toBe(1);
+  };
+  test.skipIf(symlinkReason !== undefined).each([
+    ["a file under it", ["proj/node_modules/pkg/index.d.ts"]],
+    ["the link itself", ["proj/node_modules/pkg"]],
+    ["nothing of it", ["proj/main.d.ts"]],
+  ])("a linked package removed, reported as %s, leaves as in a cold build", async (name, changed) => {
+    await runLeaveJoin(
+      `unlink ${name}`,
+      LINKED,
+      ["proj/main.d.ts"],
+      [
+        { name: "the link is removed", remove: ["proj/node_modules/pkg"], changed, check: unlinked },
+        {
+          name: "and made again",
+          link: { "proj/node_modules/pkg": "store/one" },
+          changed: ["proj/node_modules/pkg"],
+          check: (dart) => expect(dart).toContain("get one"),
+        },
+      ],
+      linkPackageOne,
+    );
+  }, timeout(60_000));
+
+  test.skipIf(symlinkReason !== undefined)("a linked package pointed at another folder is read from there", async () => {
+    await runLeaveJoin(
+      "repoint",
+      LINKED,
+      ["proj/main.d.ts"],
+      [
+        {
+          name: "the link now leads to the second package",
+          remove: ["proj/node_modules/pkg"],
+          link: { "proj/node_modules/pkg": "store/two" },
+          changed: ["proj/node_modules/pkg"],
+          check: (dart) => expect(dart).toContain("get two"),
+        },
+      ],
+      linkPackageOne,
+    );
+  }, timeout(60_000));
+
+  /**
+   * What a relative import passes on the way: the compiler resolves no link there, so the session looks for them
+   * itself. On Linux with Node 22 only `linkPaths()` tells the CLI which directories to watch, so a link it misses is
+   * one whose removal nobody sees; the first expectation fails on any system.
+   */
+  test.skipIf(symlinkReason !== undefined).each([
+    ["the package", "proj/vendor/pkg", "./vendor/pkg", undefined],
+    ["the folder above it", "proj/vendor", "./vendor/index", undefined],
+    ["a link the link leads to", "proj/links/pkg", "./vendor/pkg", "proj/vendor/pkg"],
+  ])("a link in a relative import is known, watched for and read again: %s", async (name, link, specifier, through) => {
+    const root = mkdtempSync(join(realpathSync(tmpdir()), "dartify-differential-relative-link-"));
+    roots.push(root);
+    const write = (file: string, text: string) => {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), text);
+    };
+    write("store/one/index.d.ts", LINKED["store/one/index.d.ts"]);
+    write("store/two/index.d.ts", LINKED["store/two/index.d.ts"]);
+    write("proj/main.d.ts", `import { Dep } from "${specifier}";\nexport declare const d: Dep;\n`);
+    const lead = (target: string) => {
+      mkdirSync(dirname(join(root, link)), { recursive: true });
+      symlinkSync(join(root, target), join(root, link));
+    };
+    lead("store/one");
+    if (through) {
+      mkdirSync(dirname(join(root, through)), { recursive: true });
+      symlinkSync(join(root, link), join(root, through));
+    }
+    // The project as it is, and opened through a link of its own.
+    symlinkSync(root, `${root}-opened`);
+    roots.push(`${root}-opened`);
+    for (const opened of [root, `${root}-opened`]) {
+      const files = [join(opened, "proj/main.d.ts")];
+      const outDir = join(root, "out");
+      const session = new WatchSession({ files, outDir });
+      const step = async (what: string, changed: string, text: string) => {
+        const build = await session.build([join(opened, changed)]);
+        await expectEquivalent(build, files, outDir, `${name}, ${what}`);
+        expect([...build.files.values()].map((file) => file.content).join("\n"), what).toContain(text);
+      };
+      await session.build();
+      // The session's paths have `/` on Windows too (D-40).
+      expect(session.linkPaths()).toContain(toCorePath(join(root, link)));
+      if (through) expect(session.linkPaths()).toContain(toCorePath(join(root, through)));
+      expect(session.readsThrough(join(opened, link))).toBe(true);
+      expect(session.readsThrough(join(opened, "proj/other"))).toBe(false);
+      unlinkSync(join(root, link));
+      await step("removed", link, "typedef Dep");
+      expect(session.readsThrough(join(opened, link))).toBe(true);
+      lead("store/one");
+      await step("put back", link, "get one");
+      write("store/one/index.d.ts", "export interface Dep { edited: number; }\n");
+      await step("edited where it is", "store/one/index.d.ts", "get edited");
+      write("store/one/index.d.ts", LINKED["store/one/index.d.ts"]);
+      unlinkSync(join(root, link));
+      lead("store/two");
+      await step("leading elsewhere", link, "get two");
+      unlinkSync(join(root, link));
+      lead("store/one");
+    }
+  }, timeout(60_000));
+
+  /** Names made up for overloads give way to what other files export (D-65), so a file is rendered again for them. */
+  test("an overload's name follows what the libraries beside it export", async () => {
+    const overloads = 'export declare function g(e: "x"): void;\nexport declare function g(e: "y"): void;\n';
+    const b = (names: string) => `${names.split(" ").map((name) => `export declare function ${name}(): void;`).join("\n")}\n`;
+    await runLeaveJoin(
+      "made-up names",
+      { "a.d.ts": overloads, "b.d.ts": b("other"), "index.d.ts": 'export * from "./a";\nexport * from "./b";\n' },
+      ["a.d.ts", "b.d.ts", "index.d.ts"],
+      [
+        { name: "the literal name is exported", write: { "b.d.ts": b("g_x") }, changed: ["b.d.ts"], check: (dart) => expect(dart).toContain("void g_1(") },
+        { name: "and the number too", write: { "b.d.ts": b("g_x g_1") }, changed: ["b.d.ts"], check: (dart) => expect(dart).toContain("void g_1_2(") },
+        { name: "neither", write: { "b.d.ts": b("other") }, changed: ["b.d.ts"], check: (dart) => expect(dart).toContain("void g_x(") },
+        {
+          name: "the barrel lists the name itself",
+          write: { "index.d.ts": 'export * from "./b";\nexport { g, g as h } from "./a";\nexport declare function g_y(): void;\nexport declare function h_x(): void;\n' },
+          changed: ["index.d.ts"],
+          check: (dart) => {
+            expect(dart).toContain("export 'a.dart' show g_2, g_x;");
+            expect(dart).toContain("void h_1(");
+          },
+        },
+      ],
+    );
+  }, timeout(60_000));
+
+  /** The same for a value the file does not export, whose name something it stars comes to export (D-65). */
+  test("an unexported value's name follows what the file's stars export", async () => {
+    const b = (name: string) => `export declare function ${name}(b: string): void;\n`;
+    await runLeaveJoin(
+      "given-up names",
+      { "a.d.ts": 'declare function f(a: number): void;\nexport * from "./b";\n', "b.d.ts": b("other"), "index.d.ts": 'export * from "./a";\n' },
+      ["a.d.ts", "b.d.ts", "index.d.ts"],
+      [
+        { name: "the star exports it", write: { "b.d.ts": b("f") }, changed: ["b.d.ts"], check: (dart) => expect(dart).toContain("void f$private(num a)") },
+        { name: "no longer", write: { "b.d.ts": b("other") }, changed: ["b.d.ts"], check: (dart) => expect(dart).toContain("void f(num a)") },
+      ],
+    );
+  }, timeout(60_000));
+
+  test("a private type is the exported one, or gives its name up, as the files say now (D-67)", async () => {
+    const b = (members: string, name = "P") => `export interface ${name} { ${members} }\nexport interface Kept { k: number }\n`;
+    const a = (members: string) =>
+      `type P = { ${members} };\nexport declare class Base { m(p: P): void }\nexport * from "./b";\n`;
+    const isFolded = (dart: string) => {
+      expect(dart).not.toContain("$private");
+      expect(dart).toContain("import 'b.dart' show P;");
+    };
+    const isPrivate = (dart: string) => expect(dart).toContain("void m(P$private p)");
+    await runLeaveJoin(
+      "private types",
+      { "a.d.ts": a("x: number"), "b.d.ts": b("x: string"), "index.d.ts": 'export * from "./a";\n', "sub.d.ts": 'import { Base } from "./index";\nexport declare class Sub extends Base { m(p: any): void }\n' },
+      ["a.d.ts", "b.d.ts", "index.d.ts", "sub.d.ts"],
+      [
+        { name: "the exported type becomes the same", write: { "b.d.ts": b("x: number") }, changed: ["b.d.ts"], check: isFolded },
+        { name: "and another again", write: { "b.d.ts": b("x: number; y: number") }, changed: ["b.d.ts"], check: isPrivate },
+        { name: "the private type becomes the same", write: { "a.d.ts": a("y: number; x: number") }, changed: ["a.d.ts"], check: isFolded },
+        { name: "the exported name goes", write: { "b.d.ts": b("x: number; y: number", "Q") }, changed: ["b.d.ts"], check: (dart) => expect(dart).toContain("void m(P p)") },
+        { name: "and comes back", write: { "b.d.ts": b("x: number; y: number") }, changed: ["b.d.ts"], check: isFolded },
+        { name: "the private type changes", write: { "a.d.ts": a("z: number") }, changed: ["a.d.ts"], check: isPrivate },
+        { name: "both change", write: { "a.d.ts": a("w: string"), "b.d.ts": b("w: string") }, changed: ["a.d.ts", "b.d.ts"], check: isFolded },
+      ],
+    );
+  }, timeout(60_000));
+
+  test("a name beside a class gives way to an export of a library that has both (D-67)", async () => {
+    const b = (name: string) => `export interface ${name} { x: number }\n`;
+    await runLeaveJoin(
+      "names beside a class",
+      { "a.d.ts": "export declare class N { toString(): string }\nexport declare class C extends N { static toString(): string }\n", "b.d.ts": b("Other"), "index.d.ts": 'export * from "./a";\nexport * from "./b";\n' },
+      ["a.d.ts", "b.d.ts", "index.d.ts"],
+      [
+        { name: "the name appears", write: { "b.d.ts": b("C_JS$toString") }, changed: ["b.d.ts"], check: (dart) => expect(dart).toContain("C_JS$toString_2(") },
+        { name: "and goes", write: { "b.d.ts": b("Other") }, changed: ["b.d.ts"], check: (dart) => expect(dart).toContain("C_JS$toString(") },
+      ],
+    );
   }, timeout(60_000));
 
   // ~15 s of cold three.js compilations: `pnpm test:incremental` and CI.

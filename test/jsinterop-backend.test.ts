@@ -1,4 +1,4 @@
-import { resolve } from "path";
+import { resolve, sep } from "path";
 import { describe, expect, test } from "vitest";
 import { Transpiler } from "../src/transpiler";
 import { createBackend, DEFAULT_TARGET, isOutputTarget, OUTPUT_TARGETS } from "../src/engine/emitter/targets";
@@ -12,36 +12,38 @@ import { withTestProgram } from "./linker/test-program";
  * of what is emitted, so a change to it is a reviewed change.
  */
 
-async function jsInterop(source: string): Promise<string> {
+async function jsInterop(source: string, diagnostics: readonly string[] = []): Promise<string> {
   const result = await Transpiler.transpileFromString(source, { fileName: "/probe.d.ts", target: "js_interop" });
-  expect(result.errors).toEqual([]);
+  // Backend diagnostics are errors too (`I-02`): a case that expects some names their codes.
+  expect(result.errors.map((error) => error.code)).toEqual(diagnostics);
   // The type-definitions section (the JSDate class) is pinned once, below.
   return result.content.split("\n// ----")[0];
 }
 
 describe("output targets", () => {
-  test("package:js is the default, and the only other target is js_interop", () => {
+  test("js_interop is the default, and the only other target is package:js", () => {
     expect(OUTPUT_TARGETS).toEqual(["package:js", "js_interop"]);
-    expect(DEFAULT_TARGET).toBe("package:js");
+    expect(DEFAULT_TARGET).toBe("js_interop");
     expect(isOutputTarget("js_interop")).toBe(true);
     expect(isOutputTarget("package:js")).toBe(true);
     expect(isOutputTarget("dart:js_interop")).toBe(false);
-    expect(createBackend().id).toBe(createBackend({ target: "package:js" }).id);
-    expect(createBackend({ target: "js_interop" }).id).toBe("js_interop");
+    expect(createBackend().id).toBe(createBackend({ target: "js_interop" }).id);
+    expect(createBackend({ target: "package:js" }).id).toBe("package:js");
   });
 
-  test("omitting the target is byte-identical to naming package:js", async () => {
+  test("omitting the target is byte-identical to naming js_interop", async () => {
     const source = "export declare class A { constructor(x: number); m(d: Date): Promise<string[]>; }\nexport type U = string | number;\n";
     const implicit = await Transpiler.transpileFromString(source, { fileName: "/a.d.ts" });
-    const explicit = await Transpiler.transpileFromString(source, { fileName: "/a.d.ts", target: "package:js" });
+    const explicit = await Transpiler.transpileFromString(source, { fileName: "/a.d.ts", target: "js_interop" });
     expect(explicit.content).toBe(implicit.content);
-    expect(implicit.content).toContain("import 'package:js/js.dart';");
-    expect(implicit.content).not.toContain("dart:js_interop");
+    expect(implicit.content).toContain("import 'dart:js_interop';");
+    expect(implicit.content).not.toContain("package:js");
   });
 
   test("--target is validated and carried through", () => {
     const base = { enableLogs: false, verbose: false, dryRun: false, watch: false, inputs: ["a.d.ts"], output: "out" };
-    expect(resolveCliOptions(base).target).toBe("package:js");
+    expect(resolveCliOptions(base).target).toBe("js_interop");
+    expect(resolveCliOptions({ ...base, target: "package:js" }).target).toBe("package:js");
     expect(resolveCliOptions({ ...base, target: "js_interop" }).target).toBe("js_interop");
     expect(() => resolveCliOptions({ ...base, target: "dart:js_interop" })).toThrowError(CliUsageError);
     expect(() => resolveCliOptions({ ...base, target: "dart:js_interop" })).toThrowError(
@@ -76,6 +78,36 @@ describe("dart:js_interop declarations", () => {
       ].join("\n"),
     );
     expect(await jsInterop("export declare const enum K { X = 1 }\n")).not.toContain("import ");
+  });
+
+  test("keyword file names produce legal dart_bindgen library directives (E-33, D-42)", async () => {
+    const result = await Transpiler.transpileFromString("export declare const a: number;\n", {
+      fileName: "/class.d.ts",
+      target: "js_interop",
+    });
+    expect(result.errors).toEqual([]);
+    expect(result.content).toContain("library dart_bindgen_class;");
+  });
+
+  test("libraries share one JSDate through the dart_bindgen support library (E-40, D-42)", async () => {
+    await withTestProgram(
+      {
+        "when.d.ts": "export declare function when(d: Date): string;",
+        "later.d.ts": "export declare function later(d: Date): void;",
+      },
+      { target: "js_interop" },
+      ({ dart }) => {
+        const support = dart.get("dart_bindgen_support.dart");
+        expect(support).toBeDefined();
+        expect(support).toContain("library dart_bindgen_support;");
+        for (const name of ["when.d.ts", "later.d.ts"]) {
+          const content = dart.get(name)!;
+          expect(content).toContain("import 'dart_bindgen_support.dart' show JSDate;");
+          expect(content).toContain("export 'dart_bindgen_support.dart' show JSDate;");
+          expect(content).not.toContain("extension type JSDate");
+        }
+      },
+    );
   });
 
   test("a class is an extension type on JSObject with constructors, accessors and statics", async () => {
@@ -218,6 +250,7 @@ describe("shapes from real packages (D-34)", () => {
   test("a supertype that already has the type among its supertypes is left out", async () => {
     const dart = await jsInterop(
       "export interface StyleOptions extends Partial<Style> { scale?: number }\nexport declare class Style implements StyleOptions { scale: number; color: string; }\n",
+      ["HERITAGE_CYCLE"],
     );
     expect(dart).toContain(
       "// Heritage that already implements this type, left out: Partial<Style>\nextension type StyleOptions._(JSObject _$StyleOptions) implements JSObject {",
@@ -226,14 +259,17 @@ describe("shapes from real packages (D-34)", () => {
   });
 
   test("a read-only member whose supertypes have setters declares a setter of its own type", async () => {
+    // The supertype's setter is of another type than the getter's: `readonly size = 4`
+    // keeps the checker's `num` (I-04), and a supertype whose setter already takes
+    // `num` needs no partner — the realworld fixture and the gate cover that shape.
     const dart = await jsInterop(
-      "export interface Element { size: number; name: string }\nexport declare class Sprite implements Element { readonly size = 4; get name(): string; }\n",
+      "export interface Element { size: number | string; name: string }\nexport declare class Sprite implements Element { readonly size = 4; get name(): string; }\n",
     );
     expect(dart).toContain(
       [
         "  // size: read-only here, but its supertypes have setters; declared with this getter's type",
-        "  external JSAny? get size;",
-        "  external set size(JSAny? value);",
+        "  external num get size;",
+        "  external set size(num value);",
       ].join("\n"),
     );
     // One inherited setter of the getter's own type needs nothing.
@@ -250,6 +286,7 @@ describe("shapes from real packages (D-34)", () => {
   test("a package:web supertype beside a project supertype that is one is left out", async () => {
     const dart = await jsInterop(
       "export interface FedEvent extends UIEvent { readonly bubbles: boolean }\nexport interface FedMouseEvent extends FedEvent, MouseEvent { global: number }\n",
+      ["HERITAGE_OVERLAP"],
     );
     expect(dart).toContain("extension type FedEvent._(JSObject _$FedEvent) implements UIEvent, JSObject {");
     expect(dart).toContain(
@@ -260,6 +297,7 @@ describe("shapes from real packages (D-34)", () => {
   test("a generic supertype another supertype reaches with other type arguments is left out", async () => {
     const dart = await jsInterop(
       "export interface Owner<T> { data: T }\nexport declare class Base implements Owner<any> { data: any }\nexport declare class View<D> extends Base implements Owner<D> {}\n",
+      ["HERITAGE_GENERIC_CONFLICT"],
     );
     expect(dart).toContain(
       "// Heritage reaching a generic type another supertype reaches with other type arguments, left out: Owner<D>\n@JS(\"View\")\nextension type View<D extends JSAny?>._(JSObject _$View) implements Base, JSObject {",
@@ -285,7 +323,9 @@ describe("shapes from real packages (D-34)", () => {
 
   test("an import prefix avoids names the library's code uses and built-in identifiers", async () => {
     const report = await new Transpiler({ files: REALWORLD, target: "js_interop" }).render();
-    const main = [...report.files.values()].find((file) => file.outputPath.endsWith("/main.dart"))!;
+    // The facade names each output with the platform's separators; the suffix
+    // reads them core-style, `/` (I-12).
+    const main = [...report.files.values()].find((file) => file.outputPath.split(sep).join("/").endsWith("/main.dart"))!;
     expect(main.content).toContain("import 'node.dart' as node2;");
     expect(main.content).toContain("import 'static.dart' as static2;");
     expect(main.content).toContain("  external Node(node2.Node node);");
@@ -295,11 +335,12 @@ describe("shapes from real packages (D-34)", () => {
       "HERITAGE_GENERIC_CONFLICT",
       "HERITAGE_OVERLAP",
     ]);
-    // The package:js output of the same files is v1's, prefixes included.
-    const v1 = await new Transpiler({ files: REALWORLD }).render();
-    const v1Main = [...v1.files.values()].find((file) => file.outputPath.endsWith("/main.dart"))!;
-    expect(v1Main.content).toContain("import 'node.dart' as node;");
-    expect(v1Main.content).toContain("import 'static.dart' as static;");
+    // The package:js output of the same files avoids them too (D-48 rule 7): `static` is a built-in identifier,
+    // and `node` is declared as a member where the prefix is used.
+    const packageJs = await new Transpiler({ files: REALWORLD, target: "package:js" }).render();
+    const packageJsMain = [...packageJs.files.values()].find((file) => file.outputPath.split(sep).join("/").endsWith("/main.dart"))!;
+    expect(packageJsMain.content).toContain("import 'node.dart' as node2;");
+    expect(packageJsMain.content).toContain("import 'static.dart' as static2;");
   });
 
   test("doc comments mentioning @JS or .toJS do not emit an unused dart:js_interop import", async () => {
@@ -431,5 +472,371 @@ describe("shapes from real packages (D-34)", () => {
     const ifaceDart = await jsInterop("export interface JSObject { value: number; }\n");
     expect(ifaceDart).toContain("import 'dart:js_interop' as js_interop;");
     expect(ifaceDart).not.toMatch(/^import 'dart:js_interop';$/m);
+  });
+
+  test("I-08: every `_N` name two supertypes share is restated, not only the key's first member", async () => {
+    const dart = await jsInterop(
+      [
+        "export interface CallLeft { ping(a: number): string; ping(a: string): string; }",
+        "export interface CallRight { ping(a: number): string; ping(a: string): string; }",
+        "export interface Caller extends CallLeft, CallRight {}",
+      ].join("\n"),
+    );
+    expect(dart).toContain(
+      [
+        "extension type Caller._(JSObject _$Caller) implements CallLeft, CallRight, JSObject {",
+        '  @JS("ping")',
+        "  external String ping_1(num a);",
+        '  @JS("ping")',
+        "  external String ping_2(String a);",
+        "}",
+      ].join("\n"),
+    );
+  });
+
+  test("I-08: a type declaring the key itself keeps the inherited `_N` siblings restated", async () => {
+    const dart = await jsInterop(
+      [
+        "export interface SizedLeft { setSize(w: number): string; setSize(w: number, h: number): string; }",
+        "export interface SizedRight { setSize(w: number): string; setSize(w: number, h: number): string; }",
+        "export declare class Widget implements SizedLeft, SizedRight { constructor(); setSize(w: number, h?: number): string; }",
+      ].join("\n"),
+    );
+    expect(dart).toContain(
+      [
+        '@JS("Widget")',
+        "extension type Widget._(JSObject _$Widget) implements SizedLeft, SizedRight, JSObject {",
+        "  external Widget();",
+        "  external String setSize(num w, [num? h]);",
+        '  @JS("setSize")',
+        "  external String setSize_1(num w);",
+        '  @JS("setSize")',
+        "  external String setSize_2(num w, num h);",
+        "}",
+      ].join("\n"),
+    );
+  });
+
+  test("I-08: siblings stay visible on a supertype that declares the plain key, and a type implementing both restates them", async () => {
+    const dart = await jsInterop(
+      [
+        "export interface Croppable { setTexture(key: string): string; setTexture(key: string, frame: number): string; }",
+        "export declare class Cropped implements Croppable { constructor(); setTexture(key: string, frame?: number): string; }",
+        "export interface Textured { setTexture(key: string): string; setTexture(key: string, frame: number): string; }",
+        "export declare class Carrier extends Cropped implements Textured {}",
+      ].join("\n"),
+    );
+    // Cropped declares its own setTexture; the inherited siblings are not its conflict to restate.
+    expect(dart).toContain(
+      [
+        "extension type Cropped._(JSObject _$Cropped) implements Croppable, JSObject {",
+        "  external Cropped();",
+        "  external String setTexture(String key, [num? frame]);",
+        "}",
+      ].join("\n"),
+    );
+    expect(dart).toContain(
+      [
+        "extension type Carrier._(JSObject _$Carrier) implements Cropped, Textured, JSObject {",
+        "  external Carrier();",
+        '  @JS("setTexture")',
+        "  external String setTexture_1(String key);",
+        '  @JS("setTexture")',
+        "  external String setTexture_2(String key, num frame);",
+        "}",
+      ].join("\n"),
+    );
+  });
+
+  test("I-08: a `call` method from two supertypes' call signatures is restated from the nearest", async () => {
+    const dart = await jsInterop(
+      [
+        "export interface FnLeft { (a: number): number; m(): void; }",
+        "export interface FnRight { (a: number): number; m(): void; }",
+        "export interface FnHolder extends FnLeft, FnRight {}",
+      ].join("\n"),
+    );
+    expect(dart).toContain(
+      [
+        "extension type FnHolder._(JSObject _$FnHolder) implements FnLeft, FnRight, JSObject {",
+        "  external void m();",
+        "  num call(num a) => globalContext.getProperty<JSObject>('Reflect'.toJS).callMethodVarArgs<JSNumber>('apply'.toJS, <JSAny?>[this, null, <JSAny?>[a.toJS].toJS]).toDartDouble;",
+        "}",
+      ].join("\n"),
+    );
+  });
+});
+
+/**
+ * RS-32 (the OVL brief): in `dart:js_interop` output an overload group whose
+ * first distinguishing parameter position holds a single string literal in at
+ * least two overloads names each literal-keyed overload `<name>_<key>`; every
+ * other overload keeps today's numbered name, and `package:js` output is
+ * untouched (D-44, D-48 rule 11). The fixture set `ovl`
+ * (`def_files/synthetic/ovl/`) runs the same shapes through the Dart gate in
+ * both targets.
+ */
+describe("overloads named by their distinguishing literal (RS-32)", () => {
+  const eventGroup = [
+    'export declare class Emitter {',
+    "  constructor();",
+    '  on(name: "a", callback: () => void): void;',
+    '  on(name: "b", callback: () => void): void;',
+    "  on(name: string, callback: (name: string) => void): void;",
+    "}",
+  ].join("\n");
+
+  test("an event-style group keys its literals; the non-literal overload keeps its numbered name", async () => {
+    const dart = await jsInterop(eventGroup);
+    expect(dart).toContain("on_a");
+    expect(dart).toContain("on_b");
+    // Not literal-keyed: it keeps today's number (position 3 in the group).
+    expect(dart).toContain("on_3");
+    expect(dart).not.toContain("on_1");
+    expect(dart).not.toContain("on_2");
+    // The JavaScript name it binds is unchanged.
+    expect(dart).toContain('@JS("on")');
+  });
+
+  test("keys convert separators to lowerCamelCase", async () => {
+    const dart = await jsInterop(
+      [
+        "export declare class Pointer {",
+        "  constructor();",
+        '  on(name: "mouse-down", callback: () => void): void;',
+        '  on(name: "pointer:up", callback: () => void): void;',
+        "}",
+      ].join("\n"),
+    );
+    expect(dart).toContain("on_mouseDown");
+    expect(dart).toContain("on_pointerUp");
+  });
+
+  test("two literals that convert to one key fall back together", async () => {
+    const dart = await jsInterop(
+      [
+        "export declare class Clashing {",
+        "  constructor();",
+        '  on(name: "foo-bar", callback: () => void): void;',
+        '  on(name: "fooBar", callback: () => void): void;',
+        "}",
+      ].join("\n"),
+    );
+    expect(dart).not.toContain("on_fooBar");
+    expect(dart).toContain("on_1");
+    expect(dart).toContain("on_2");
+  });
+
+  test("a key equal to another member of the type falls back", async () => {
+    const dart = await jsInterop(
+      [
+        "export declare class Taken {",
+        "  constructor();",
+        "  on_x(callback: () => void): void;",
+        '  on(name: "x", callback: () => void): void;',
+        '  on(name: "y", callback: () => void): void;',
+        "}",
+      ].join("\n"),
+    );
+    // `on_x` belongs to the plain member; the `"x"` overload keeps its number.
+    expect(dart).toContain("on_x");
+    expect(dart).toContain("on_1");
+    expect(dart).toContain("on_y");
+  });
+
+  test("a key equal to an inherited member of another JavaScript key falls back", async () => {
+    const dart = await jsInterop(
+      [
+        "export declare class FireBase {",
+        "  constructor();",
+        "  fire_key(callback: () => void): void;",
+        "}",
+        "export declare class FireSub extends FireBase {",
+        "  constructor();",
+        '  fire(name: "key", callback: () => void): void;',
+        '  fire(name: "other", callback: () => void): void;',
+        "}",
+      ].join("\n"),
+    );
+    // `fire_key` is inherited from FireBase under a different JavaScript key,
+    // so the `"key"` overload falls back; `"other"` keeps its key.
+    expect(dart).toContain("fire_1");
+    expect(dart).toContain("fire_other");
+  });
+
+  test("the literal at the second parameter keys a static group", async () => {
+    const dart = await jsInterop(
+      [
+        "export declare class Events {",
+        '  static on<C>(obj: object, name: "collisionStart", callback: C): C;',
+        '  static on<C>(obj: object, name: "collisionEnd", callback: C): C;',
+        "  static on(obj: object, name: string, callback: (name: string) => void): void;",
+        "}",
+      ].join("\n"),
+    );
+    expect(dart).toContain("on_collisionStart");
+    expect(dart).toContain("on_collisionEnd");
+    expect(dart).toContain("on_3");
+    expect(dart).not.toContain("on_1");
+  });
+
+  test("a subclass redeclaring the group gets the same names", async () => {
+    const dart = await jsInterop(
+      [
+        "export declare class Emitter {",
+        "  constructor();",
+        '  on(name: "a", callback: () => void): void;',
+        '  on(name: "b", callback: () => void): void;',
+        "  on(name: string, callback: (name: string) => void): void;",
+        "}",
+        "export declare class DerivedEmitter extends Emitter {",
+        "  constructor();",
+        '  on(name: "a", callback: () => void): void;',
+        '  on(name: "b", callback: () => void): void;',
+        "  on(name: string, callback: (name: string) => void): void;",
+        "  extra(): void;",
+        "}",
+      ].join("\n"),
+    );
+    // Both carry the same keyed names, so the override stays consistent.
+    expect(dart.split("on_a").length - 1).toBe(2);
+    expect(dart.split("on_b").length - 1).toBe(2);
+    expect(dart).toContain("extra");
+  });
+
+  test("a top-level function group keys like methods", async () => {
+    const dart = await jsInterop(
+      [
+        'export declare function emit(name: "a", callback: () => void): void;',
+        'export declare function emit(name: "b", callback: () => void): void;',
+        "export declare function emit(name: string, callback: (name: string) => void): void;",
+      ].join("\n"),
+    );
+    expect(dart).toContain("emit_a");
+    expect(dart).toContain("emit_b");
+    expect(dart).toContain("emit_3");
+    expect(dart).not.toContain("emit_1");
+  });
+
+  test("a union of literals does not key", async () => {
+    const dart = await jsInterop(
+      [
+        "export declare class Union {",
+        "  constructor();",
+        '  on(name: "u" | "v", callback: () => void): void;',
+        '  on(name: "u", callback: () => void): void;',
+        "}",
+      ].join("\n"),
+    );
+    expect(dart).not.toContain("on_u");
+    expect(dart).toContain("on_1");
+    expect(dart).toContain("on_2");
+  });
+
+  test("a literal resolved through a type alias keys", async () => {
+    const dart = await jsInterop(
+      [
+        'type ZoneName = "zonked";',
+        "export declare class Zones {",
+        "  constructor();",
+        "  on(name: ZoneName, callback: () => void): void;",
+        '  on(name: "calmed", callback: () => void): void;',
+        "}",
+      ].join("\n"),
+    );
+    expect(dart).toContain("on_zonked");
+    expect(dart).toContain("on_calmed");
+  });
+
+  test("empty, invalid and reserved keys fall back", async () => {
+    const dart = await jsInterop(
+      [
+        "export declare class Invalid {",
+        "  constructor();",
+        '  on(name: "", callback: () => void): void;',
+        '  on(name: "3d", callback: () => void): void;',
+        '  on(name: "class", callback: () => void): void;',
+        '  on(name: "valid", callback: () => void): void;',
+        "}",
+      ].join("\n"),
+    );
+    expect(dart).toContain("on_1");
+    expect(dart).toContain("on_2");
+    expect(dart).toContain("on_3");
+    expect(dart).toContain("on_valid");
+  });
+
+  test("an overload without the keying position does not make the group key", async () => {
+    const dart = await jsInterop(
+      [
+        "export declare class Sparse {",
+        "  constructor();",
+        '  on(name: "x", callback: () => void): void;',
+        "  on(): void;",
+        "}",
+      ].join("\n"),
+    );
+    expect(dart).not.toContain("on_x");
+    expect(dart).toContain("on_1");
+    expect(dart).toContain("on_2");
+  });
+
+  test("constructors keep the factory overload scheme", async () => {
+    const dart = await jsInterop(
+      [
+        "export declare class Widget {",
+        '  constructor(name: "small");',
+        '  constructor(name: "large", scale: number);',
+        "}",
+      ].join("\n"),
+    );
+    // The `<name>_<key>` scheme does not apply to constructors' factories.
+    expect(dart).not.toContain("Widget_small");
+    expect(dart).toContain("Widget.overload2");
+  });
+
+  test("two supertypes' same keyed names are restated under those names (D-50)", async () => {
+    await withTestProgram(
+      {
+        "left.d.ts": [
+          "export interface TickLeft {",
+          '  on(name: "tick", callback: () => void): void;',
+          '  on(name: "tock", callback: () => void): void;',
+          "}",
+        ].join("\n"),
+        "right.d.ts": [
+          "export interface TickRight {",
+          '  on(name: "tick", callback: () => void): void;',
+          '  on(name: "tock", callback: () => void): void;',
+          "}",
+        ].join("\n"),
+        "entry.d.ts": [
+          'import { TickLeft } from "./left";',
+          'import { TickRight } from "./right";',
+          "export interface Ticker extends TickLeft, TickRight {}",
+        ].join("\n"),
+      },
+      { target: "js_interop" },
+      ({ dart }) => {
+        const ticker = dart.get("entry.d.ts")!;
+        // Ticker declares neither name itself, so it restates both from the
+        // nearest provider — under the keyed names its supertypes emit.
+        expect(ticker).toContain("on_tick");
+        expect(ticker).toContain("on_tock");
+      },
+    );
+  });
+
+  test("package:js output keeps the numbered names (byte-identical)", async () => {
+    const result = await Transpiler.transpileFromString(eventGroup, {
+      fileName: "/probe.d.ts",
+      target: "package:js",
+    });
+    expect(result.errors).toEqual([]);
+    expect(result.content).toContain("on_1");
+    expect(result.content).toContain("on_2");
+    expect(result.content).toContain("on_3");
+    expect(result.content).not.toContain("on_a");
+    expect(result.content).not.toContain("on_b");
   });
 });

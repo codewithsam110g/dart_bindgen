@@ -10,7 +10,7 @@ import { Transpiler } from "../../src/transpiler";
  * agree, and only the full pipeline can get that wrong.
  */
 const render = async (source: string) =>
-  (await Transpiler.transpileFromString(source, { fileName: "t.d.ts" })).content;
+  (await Transpiler.transpileFromString(source, { fileName: "t.d.ts", target: "package:js" })).content;
 
 describe("alias registration", () => {
   test("a use site names its degradation and the name is declared", async () => {

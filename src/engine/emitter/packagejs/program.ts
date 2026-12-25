@@ -9,6 +9,7 @@ import { IRTypeAlias } from "@ir/typealias";
 import { IRHostTypeIdentity, TypeKind } from "@ir/type";
 import { sdkMapping } from "./types";
 import { forEachIRType } from "@ir/visit";
+import type { ExportNames } from "./exportNames";
 
 /** What a resolved reference denotes on the Dart side. */
 export type TypeTarget =
@@ -27,14 +28,74 @@ export type TypeTarget =
     };
 
 /**
+ * What a backend writes top-level declarations under, where that is not the
+ * name the semantic layer allocated.
+ */
+export interface TopLevelNaming {
+  /** The Dart name of a facet the backend renames. */
+  names: ReadonlyMap<SymbolFacet, string>;
+  /** Which library exports what, for the names made up beside TypeScript's own (D-65). */
+  exports?: ExportNames;
+}
+
+/**
+ * Public names for the declarations whose allocated name starts with `_`: the
+ * overloads of an exported `_fn` (`_fn_1`), which other Dart libraries could
+ * not call. `spell` gives the backend's spelling (HD-30); a collision takes a
+ * suffix.
+ */
+export function unhideTopLevelNames(
+  symbols: ReadonlyMap<string, readonly Symbol[]>,
+  spell: (hidden: string) => string,
+  reserved: ReadonlySet<string> = new Set(),
+): Map<SymbolFacet, string> {
+  const byFile = new Map<string, { fqn: string; facet: SymbolFacet; raw: string }[]>();
+  const takenByFile = new Map<string, Set<string>>();
+  for (const [fqn, group] of symbols) {
+    const file = sourceFileOfFQN(fqn);
+    let taken = takenByFile.get(file);
+    if (!taken) takenByFile.set(file, (taken = new Set(reserved)));
+    for (const symbol of group) {
+      for (const facet of symbol.facets) {
+        if (!facet.emit || facet.ir.modifiers.isAnonymousDefault) continue;
+        const raw = facet.ir.dartName ?? facet.ir.name;
+        if (!raw.startsWith("_")) {
+          taken.add(raw);
+          continue;
+        }
+        const list = byFile.get(file) ?? [];
+        list.push({ fqn, facet, raw });
+        byFile.set(file, list);
+      }
+    }
+  }
+  const renamed = new Map<SymbolFacet, string>();
+  for (const [file, entries] of byFile) {
+    const taken = takenByFile.get(file)!;
+    entries.sort((a, b) => a.facet.origin.sourceOrder - b.facet.origin.sourceOrder || a.fqn.localeCompare(b.fqn));
+    for (const { facet, raw } of entries) {
+      const stem = spell(raw);
+      let candidate = stem;
+      let suffix = 2;
+      while (taken.has(candidate)) candidate = `${stem}_${suffix++}`;
+      taken.add(candidate);
+      renamed.set(facet, candidate);
+    }
+  }
+  return renamed;
+}
+
+/**
  * Read-only lookups over the linked program shared by every library the
  * backend renders. Built once per render from the owned `LinkedProgram`.
  */
 export class ProgramIndex {
+  /** The FQN of the declaration each type parameter belongs to, for rules that depend on what a bound names. */
+  readonly paramOwners = new WeakMap<object, string>();
   private readonly targets = new Map<string, TypeTarget | null>();
   private readonly ownershipByFile = new Map<
     string,
-    { owned: Map<string, SymbolFacet>; aliases: Set<SymbolFacet> }
+    { owned: Map<string, SymbolFacet>; aliases: Map<SymbolFacet, string> }
   >();
   private filesIndex?: Map<string, (readonly Symbol[])[]>;
   private shapeList?: { fqn: string; facet: SymbolFacet }[];
@@ -42,13 +103,43 @@ export class ProgramIndex {
   constructor(
     public readonly symbols: ReadonlyMap<string, readonly Symbol[]>,
     public readonly outputPathOfFile: ReadonlyMap<string, string>,
-    private readonly topLevelNames?: ReadonlyMap<SymbolFacet, string>,
+    private readonly naming?: TopLevelNaming,
     private readonly hasHostMapping: (identity: IRHostTypeIdentity) => boolean = defaultHostMapping,
   ) {}
 
-  /** The Dart name a top-level declaration facet is emitted under. */
+  /**
+   * The Dart name a top-level declaration facet is emitted under in this
+   * output: the one answer the declaring library, its importers and every
+   * barrel share.
+   */
   dartNameOf(facet: SymbolFacet): string {
-    return this.topLevelNames?.get(facet) ?? facet.ir.dartName ?? facet.ir.name;
+    return this.naming?.names.get(facet) ?? facet.ir.dartName ?? facet.ir.name;
+  }
+
+  /** The export names every library of the render agrees on (D-65). */
+  get exports(): ExportNames {
+    if (!this.naming?.exports) throw new Error("the program was indexed without its export names");
+    return this.naming.exports;
+  }
+
+  /** The name of what a backend writes beside a declaration, such as its extension (D-67). */
+  companionName(fqn: string | undefined, plain: string): string {
+    return fqn === undefined ? plain : (this.naming?.exports?.companionName(this.writtenFor(fqn), plain) ?? plain);
+  }
+
+  /** The name of a typedef the linker made up, which may have given way to an exported one (D-67). */
+  mintedName(file: string, allocated: string): string {
+    return this.naming?.exports?.mintedName(file, allocated) ?? allocated;
+  }
+
+  /** The declaration an FQN stands for in this output: a private type may be the public one of its name (D-67). */
+  private standsFor(fqn: string): string {
+    return this.naming?.exports?.standsFor(fqn) ?? fqn;
+  }
+
+  /** Whether another declaration stands for this type, so it is not written. */
+  isFolded(facet: SymbolFacet, fqn: string): boolean {
+    return this.naming?.exports?.isFolded(fqn, facet) ?? false;
   }
 
   /** The emitted Dart type a resolved FQN names, if it emits one. */
@@ -66,6 +157,7 @@ export class ProgramIndex {
       for (const [fqn, group] of this.symbols) {
         for (const symbol of group) {
           for (const facet of symbol.facets) {
+            if (this.isFolded(facet, fqn)) continue;
             if (isShapeCandidate(facet, this.hasHostMapping)) this.shapeList.push({ fqn, facet });
           }
         }
@@ -79,7 +171,8 @@ export class ProgramIndex {
    * The emitted type facet for an FQN: class, interface, enum or alias. An
    * augmentation of a platform type declares no type of its own (HD-22).
    */
-  typeFacet(fqn: string): SymbolFacet | undefined {
+  typeFacet(written: string): SymbolFacet | undefined {
+    const fqn = this.standsFor(written);
     for (const symbol of this.symbols.get(fqn) ?? []) {
       const facet = symbol.facets.find(
         (candidate) =>
@@ -116,6 +209,12 @@ export class ProgramIndex {
     return this.ownership(sourceFileOfFQN(anonymousFQN)).owned.get(anonymousFQN);
   }
 
+  /** The FQN a declaration is written for: a literal's class belongs to the alias that names it. */
+  writtenFor(fqn: string): string {
+    const owner = this.aliasOwnerOf(fqn);
+    return (owner && this.ownership(owner.origin.filePath).aliases.get(owner)) ?? fqn;
+  }
+
   /** Whether an alias facet is replaced by the class it names. */
   isOwningAlias(facet: SymbolFacet): boolean {
     return this.ownership(facet.origin.filePath).aliases.has(facet);
@@ -126,10 +225,10 @@ export class ProgramIndex {
    * only be referenced from its own file, so counting that file's uses is
    * enough, and incremental renders never walk unaffected files.
    */
-  private ownership(file: string): { owned: Map<string, SymbolFacet>; aliases: Set<SymbolFacet> } {
+  private ownership(file: string): { owned: Map<string, SymbolFacet>; aliases: Map<SymbolFacet, string> } {
     let entry = this.ownershipByFile.get(file);
     if (entry) return entry;
-    entry = { owned: new Map(), aliases: new Set() };
+    entry = { owned: new Map(), aliases: new Map() };
     this.ownershipByFile.set(file, entry);
     const groups = this.groupsOfFile(file);
     const uses = new Map<string, number>();
@@ -157,7 +256,7 @@ export class ProgramIndex {
           if (anonymous?.synthetic !== "anonymousType") continue;
           if (anonymous.ir.kind !== IRDeclKind.Interface) continue;
           entry.owned.set(target, facet);
-          entry.aliases.add(facet);
+          entry.aliases.set(facet, symbol.fqn);
         }
       }
     }
@@ -177,7 +276,8 @@ export class ProgramIndex {
     return this.filesIndex.get(file) ?? [];
   }
 
-  private computeTarget(fqn: string): TypeTarget | undefined {
+  private computeTarget(written: string): TypeTarget | undefined {
+    const fqn = this.standsFor(written);
     const facet = this.typeFacet(fqn);
     if (!facet) return undefined;
     if (facet.ir.kind === IRDeclKind.Enum) {
@@ -187,6 +287,7 @@ export class ProgramIndex {
     if (!this.outputPathOfFile.has(file)) return undefined;
     const declaration = facet.ir as IRClass | IRInterface | IRTypeAlias;
     const owner = this.aliasOwnerOf(fqn);
+    for (const parameter of declaration.typeParams ?? []) this.paramOwners.set(parameter, fqn);
     return {
       kind: "type",
       fqn,

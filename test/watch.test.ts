@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join, resolve } from "path";
 import { afterAll, describe, expect, test } from "vitest";
@@ -30,7 +30,10 @@ describe("watch session", () => {
   }, 60_000);
 
   test("incremental rebuilds stay identical and only redo dependents", async () => {
-    const root = mkdtempSync(join(tmpdir(), "dartify-watch-"));
+    // Under the real path of the temp directory: a file's identity is its real
+    // path (I-09), and a symlinked tmpdir would make `rebuilt` name files by
+    // another spelling than the inputs did.
+    const root = mkdtempSync(join(realpathSync(tmpdir()), "dartify-watch-"));
     roots.push(root);
     cpSync(resolve("def_files/synthetic/s5_emitter"), root, { recursive: true });
     const files = ["foundation.d.ts", "consumer.d.ts", "augmentation.d.ts", "ambient.d.ts"].map(
@@ -57,8 +60,11 @@ describe("watch session", () => {
     );
     const edit = await session.build([foundation]);
     expect(edit.rebuilt).toContain(foundation.split("\\").join("/"));
-    // Only members changed, which importers cannot observe while generating.
-    expect(edit.rebuilt).not.toContain(files[1].split("\\").join("/"));
+    // Only members changed, which importers cannot observe by name. consumer.d.ts
+    // is redone because its `typeof` asks the checker, which reads members;
+    // augmentation.d.ts imports the same file without asking and is replayed.
+    expect(edit.rebuilt).toContain(files[1].split("\\").join("/"));
+    expect(edit.rebuilt).not.toContain(files[2].split("\\").join("/"));
     expect(edit.written.some((path) => path.endsWith("foundation.dart"))).toBe(true);
     const fresh = await new Transpiler({ files, outDir }).render();
     expect(contents(edit.files)).toEqual(contents(fresh.files));

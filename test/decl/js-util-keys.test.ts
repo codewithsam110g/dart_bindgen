@@ -2,7 +2,18 @@ import { describe, expect, test } from "vitest";
 import { Transpiler } from "../../src/transpiler";
 import { isInstanceKey, isPathSegment } from "../../src/engine/emitter/packagejs/declarations";
 import { hostileFiles } from "../dart/hostile-text";
-import { invalidJsSegments, jsAnnotations, withTestProgram } from "../linker/test-program";
+import { invalidJsSegments, jsAnnotations, withTestProgram as withTestProgramDefault, type TestProgram, type TestProgramOptions } from "../linker/test-program";
+
+/**
+ * Every test here asserts the package:js shape — the shape the default produced
+ * before D-43 moved it — so the target is named once here rather than left to
+ * the default at every call.
+ */
+const withTestProgram = <T>(
+  sources: Record<string, string>,
+  options: TestProgramOptions,
+  run: (program: TestProgram) => Promise<T> | T,
+): Promise<T> => withTestProgramDefault(sources, { ...options, target: "package:js" }, run);
 
 /**
  * Keys package:js cannot express (HD-26, `PLN-006`, `PLN-007`). `package:js` reads `@JS("a.b")` as the nested
@@ -16,7 +27,7 @@ import { invalidJsSegments, jsAnnotations, withTestProgram } from "../linker/tes
 const BS = "\\";
 
 const dart = async (source: string, fileName = "/lib.d.ts") => {
-  const result = await Transpiler.transpileFromString(source, { fileName });
+  const result = await Transpiler.transpileFromString(source, { fileName, target: "package:js" });
   expect(result.errors).toEqual([]);
   return result.content;
 };

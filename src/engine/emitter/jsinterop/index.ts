@@ -1,6 +1,5 @@
-import { basename } from "path";
+import { basename } from "../../../paths";
 import { Symbol, SymbolFacet } from "@/symbol";
-import { sourceFileOfFQN } from "@/symbol/fqn";
 import { IRDeclKind } from "@ir/declaration";
 import {
   Backend,
@@ -11,10 +10,23 @@ import {
   SUPPORT_LIBRARY,
 } from "../backend";
 import { EmittedDeclaration, isJsPropertyPath, jsPath } from "../packagejs/declarations";
-import { declareTopLevel, formatExport, libraryName, LibraryDraft, resolveExports } from "../packagejs/index";
+import {
+  asWritten,
+  exportKeyOf,
+  exportNamesOf,
+  declareTopLevel,
+  formatExport,
+  libraryName,
+  LibraryDraft,
+  noDeclarations,
+  recordDeclaration,
+  resolveExports,
+  settleReExports,
+  withReachability,
+} from "../packagejs/index";
 import { LibraryPlan, siblingUri } from "../packagejs/library";
 import { EXPORTS_MARKER } from "../packagejs/markers";
-import { ProgramIndex, sdkAugmentation } from "../packagejs/program";
+import { ProgramIndex, sdkAugmentation, unhideTopLevelNames } from "../packagejs/program";
 import { planPublicNames, PublicNameEmitters } from "../packagejs/publicNames";
 import { needsRuntimePath, planRoutes, RoutePlan, umdRootOf } from "../packagejs/routes";
 import { commentLines } from "../packagejs/text";
@@ -30,6 +42,7 @@ import {
   emitVariable,
 } from "./declarations";
 import { JS_INTEROP_CORE_NAMES } from "./names";
+import { keyedTopLevelNames, OverloadNaming, publicSpelling } from "./overloads";
 import { renderSupportLibrary, SUPPORT_PUBLIC_NAMES, supportExports } from "./support";
 import { emitTypeParams, JS_INTEROP, JS_INTEROP_UNSAFE, JsEmitContext, jsMapping } from "./types";
 
@@ -55,58 +68,34 @@ const WHOLE_IMPORTS: ReadonlySet<string> = new Set([JS_INTEROP, JS_INTEROP_UNSAF
 export interface JsInteropOptions {
   /** As for the `package:js` backend: the global that module libraries are reached through. */
   jsRoot?: string;
+  /** As for the `package:js` backend: the root's value is the default export itself (I-16). */
+  rootIsDefault?: boolean;
 }
 
 const JS_INTEROP_EMITTERS: PublicNameEmitters = {
   emitFunction: (facet, context) => emitFunction(facet, asJs(context)),
   emitVariable: (facet, context) => emitVariable(facet, asJs(context)),
   emitTypeParams,
-  publicName: (name) => (name.startsWith("_") ? `$${name.slice(1)}` : name),
 };
 
 /**
- * Leading-underscore top-level exports (`_helper`, `_`) would be Dart-private
- * and unreachable from other libraries; in `js_interop` output they are
- * renamed to `$helper` / `$` (suffixed on collision) while keeping `@JS("_…")`
- * (D-34).
+ * The names every library of one render reads: the semantic layer's, public
+ * spellings for the ones Dart would hide (HD-30), and the literal-keyed names
+ * of top-level overloads (D-57).
  */
-function allocatePublicTopLevelNames(
-  symbols: ReadonlyMap<string, readonly Symbol[]>,
-): Map<SymbolFacet, string> {
-  const byFile = new Map<string, { fqn: string; facet: SymbolFacet }[]>();
-  for (const [fqn, group] of symbols) {
-    const file = sourceFileOfFQN(fqn);
-    const list = byFile.get(file) ?? [];
-    for (const symbol of group) {
-      for (const facet of symbol.facets) {
-        if (!facet.emit || facet.ir.modifiers.isAnonymousDefault) continue;
-        list.push({ fqn, facet });
-      }
-    }
-    byFile.set(file, list);
-  }
-  const renamed = new Map<SymbolFacet, string>();
-  for (const entries of byFile.values()) {
-    const taken = new Set<string>(JS_INTEROP_CORE_NAMES);
-    const privateEntries: { fqn: string; facet: SymbolFacet; raw: string }[] = [];
-    for (const entry of entries) {
-      const raw = entry.facet.ir.dartName ?? entry.facet.ir.name;
-      if (raw.startsWith("_")) privateEntries.push({ ...entry, raw });
-      else taken.add(raw);
-    }
-    privateEntries.sort(
-      (a, b) => a.facet.origin.sourceOrder - b.facet.origin.sourceOrder || a.fqn.localeCompare(b.fqn),
-    );
-    for (const { facet, raw } of privateEntries) {
-      const stem = `$${raw.slice(1)}`;
-      let candidate = stem;
-      let suffix = 2;
-      while (taken.has(candidate)) candidate = `${stem}_${suffix++}`;
-      taken.add(candidate);
-      renamed.set(facet, candidate);
-    }
-  }
-  return renamed;
+function programIndex({ program, outputPathOfFile }: LibraryInput): ProgramIndex {
+  const { symbols } = program;
+  const spelled = unhideTopLevelNames(symbols, publicSpelling, new Set(JS_INTEROP_CORE_NAMES));
+  const exports = exportNamesOf(program, outputPathOfFile.keys(), spelled);
+  const numbered = new ProgramIndex(symbols, outputPathOfFile, { names: spelled }, hasJsInteropHostMapping);
+  const keyed = keyedTopLevelNames(numbered);
+  const settled = exports.settle((facet) => keyed.names.get(facet), (facet) => keyed.keys.get(facet));
+  return new ProgramIndex(
+    symbols,
+    outputPathOfFile,
+    { names: new Map([...spelled, ...settled]), exports },
+    hasJsInteropHostMapping,
+  );
 }
 
 /** The emit context every jsinterop library is rendered with carries `needs`; the shared helpers pass it through. */
@@ -137,14 +126,12 @@ export function createJsInteropBackend(options: JsInteropOptions = {}): Backend 
     id: "js_interop",
     renderLibraries(inputs: readonly LibraryInput[], session?: RenderSession): Map<string, RenderedLibrary> {
       if (inputs.length === 0) return new Map();
-      const topLevelNames = allocatePublicTopLevelNames(inputs[0].program.symbols);
-      const index = new ProgramIndex(
-        inputs[0].program.symbols,
-        inputs[0].outputPathOfFile,
-        topLevelNames,
-        hasJsInteropHostMapping,
-      );
-      const routes = planRoutes(inputs[0].program, options.jsRoot);
+      const index = programIndex(inputs[0]);
+      const routes = planRoutes(inputs[0].program, options.jsRoot, options.rootIsDefault);
+      // One literal-keyed overload naming per render, shared by every library
+      // of it: a restated member carries the name its declaring type gave it
+      // (RS-32). A watch rebuild links a new program and gets a fresh one.
+      const overloads = new OverloadNaming();
       const drafts = new Map<string, LibraryDraft>();
       for (const input of inputs) {
         const cached = session?.cache.get(input.sourceFile) as LibraryDraft | undefined;
@@ -152,8 +139,9 @@ export function createJsInteropBackend(options: JsInteropOptions = {}): Backend 
           cached !== undefined &&
           !session!.dirty.has(input.sourceFile) &&
           !cached.volatile &&
+          cached.decisionKey === index.exports.decisionKey &&
           cached.routeKey === exportKeyOf(input, index, routes);
-        const draft = reusable ? cached : renderLibrary(input, index, options, routes);
+        const draft = reusable ? cached : renderLibrary(input, index, options, routes, overloads);
         session?.cache.set(input.sourceFile, draft);
         drafts.set(input.sourceFile, draft);
       }
@@ -169,15 +157,20 @@ export function createJsInteropBackend(options: JsInteropOptions = {}): Backend 
           content: `${renderSupportLibrary().replace(/\n$/, "")}\n`,
           diagnostics: [],
           publicNames: new Set(SUPPORT_PUBLIC_NAMES),
+          declarations: noDeclarations(),
           reExports: [],
+          aliases: new Map(),
           comments: [],
           volatile: false,
           routeKey: "",
+          decisionKey: "",
         });
       }
-      const hidden = resolveExports(drafts);
+      const settled = settleReExports(drafts);
+      const hidden = resolveExports(settled, index.exports);
       const result = new Map<string, RenderedLibrary>();
-      for (const [file, draft] of drafts) {
+      const finished = new Map<string, readonly string[]>();
+      for (const [file, draft] of settled) {
         const exportLines = [
           ...draft.reExports
             .map((directive) => formatExport(directive, hidden.get(file)?.get(directive.uri) ?? []))
@@ -188,13 +181,14 @@ export function createJsInteropBackend(options: JsInteropOptions = {}): Backend 
           content: draft.content.replace(EXPORTS_MARKER, () => (exportLines.length > 0 ? `\n${exportLines.join("\n")}\n` : "")),
           diagnostics: draft.diagnostics,
         });
+        finished.set(file, exportLines);
       }
-      return result;
+      return withReachability(result, settled, finished, index);
     },
   };
 }
 
-function renderLibrary(input: LibraryInput, index: ProgramIndex, options: JsInteropOptions, routes: RoutePlan): LibraryDraft {
+function renderLibrary(input: LibraryInput, index: ProgramIndex, options: JsInteropOptions, routes: RoutePlan, overloads: OverloadNaming): LibraryDraft {
   const plan = new LibraryPlan(input.outputPath, JS_INTEROP_CORE_NAMES, WHOLE_IMPORTS, true);
   const root = umdRootOf(input.program, input.sourceFile) ?? options.jsRoot;
   const context: JsEmitContext = {
@@ -205,9 +199,11 @@ function renderLibrary(input: LibraryInput, index: ProgramIndex, options: JsInte
     outputPath: input.outputPath,
     routes,
     needs: { unsafe: false },
+    overloads,
     ...(root ? { jsRoot: root } : {}),
     ...(input.supportPath ? { shared: { path: input.supportPath, used: new Set<string>() } } : {}),
   };
+  plan.reserve(index.exports.publicNamesOf(input.sourceFile));
   const diagnostics: BackendDiagnostic[] = [...routes.conflictsOf(input.sourceFile)];
 
   const facets = (symbols: readonly Symbol[]) =>
@@ -218,6 +214,7 @@ function renderLibrary(input: LibraryInput, index: ProgramIndex, options: JsInte
   const minted = facets(input.symbols.filter((symbol) => symbol.minted)).sort((a, b) => a.symbol.fqn.localeCompare(b.symbol.fqn));
 
   const body: string[] = [];
+  const declarations = noDeclarations();
   const unrouted = new Map<string, string>();
   const emitOne = ({ symbol, facet }: { symbol: Symbol; facet: SymbolFacet }) => {
     let emitted: EmittedDeclaration;
@@ -226,7 +223,8 @@ function renderLibrary(input: LibraryInput, index: ProgramIndex, options: JsInte
       unrouted.set(symbol.fqn, `${facet.ir.name} (${bound})`);
     }
     try {
-      emitted = emitFacet(facet, context, symbol.fqn);
+      const own = index.dartNameOf(index.aliasOwnerOf(symbol.fqn) ?? facet);
+      emitted = recordDeclaration(declarations, plan, index.writtenFor(symbol.fqn), own, () => emitFacet(facet, context, symbol.fqn));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       emitted = { lines: commentLines("//", `ERROR emitting ${symbol.fqn}: ${message}`), diagnostics: [] };
@@ -326,45 +324,21 @@ function renderLibrary(input: LibraryInput, index: ProgramIndex, options: JsInte
     content,
     diagnostics,
     publicNames,
+    declarations,
     reExports: directives,
+    aliases: names.aliases,
     comments: names.comments,
     volatile: names.aliasLines.length > 0,
     routeKey: exportKeyOf(input, index, routes),
+    decisionKey: index.exports.decisionKey,
   };
-}
-
-function exportKeyOf(input: LibraryInput, index: ProgramIndex, routes: RoutePlan): string {
-  const key = JSON.stringify([routes.keyOf(input.sourceFile), input.supportPath ?? null]);
-  if (input.moduleExports.length === 0) return key;
-  const dartNames = input.moduleExports.flatMap((record) =>
-    record.kind === "named"
-      ? (record.resolvedElements ?? []).flatMap((element) =>
-          element.fqns.map((fqn) =>
-            (index.symbols.get(fqn) ?? []).flatMap((symbol) =>
-              symbol.facets.filter((facet) => facet.emit).map((facet) => index.dartNameOf(facet)),
-            ),
-          ),
-        )
-      : [],
-  );
-  return JSON.stringify([key, input.moduleExports, dartNames]);
 }
 
 function emitFacet(facet: SymbolFacet, context: JsEmitContext, fqn: string): EmittedDeclaration {
   if (facet.ir.modifiers.isAnonymousDefault) return emitAnonymousDefault(facet);
-  if (context.index.isOwningAlias(facet)) return { lines: [], diagnostics: [] };
-  const owner = context.index.aliasOwnerOf(fqn);
-  const resolvedName = context.index.dartNameOf(owner ?? facet);
-  if (owner || resolvedName !== (facet.ir.dartName ?? facet.ir.name)) {
-    facet = {
-      ...facet,
-      ir: {
-        ...facet.ir,
-        dartName: resolvedName,
-        ...(owner?.ir.jsDoc ? { jsDoc: owner.ir.jsDoc } : {}),
-      },
-    };
-  }
+  const named = asWritten(facet, context.index, fqn);
+  if (!named) return { lines: [], diagnostics: [] };
+  facet = named;
   const scoped: JsEmitContext = { ...context, currentFQN: fqn };
   switch (facet.ir.kind) {
     case IRDeclKind.Class:

@@ -2,16 +2,15 @@
  * Phase 3: Emission.
  *
  * Groups the linked program's symbols by source file, derives output paths,
- * and hands each library to a `Backend`. The default backend is `package:js`
- * (v1); the phase itself is target-agnostic.
+ * and hands each library to a `Backend`. The default backend is `js_interop`
+ * (D-43); the phase itself is target-agnostic.
  */
 
-import { writeFile, mkdir } from "fs/promises";
-import { dirname, extname, join, relative } from "path";
+import { extname, join, relative, isAbsolute, rootOf } from "@/paths";
 import { Symbol } from "@/symbol";
 import { ResolvedModuleExport } from "@/symbol/exports";
 import { sourceFileOfFQN } from "@/symbol/fqn";
-import { TranspileException } from "@/transpiler";
+import { TranspileException } from "@/errors";
 import { isDeclarationFileName, stripDeclarationSuffix } from "@/resolution/declarationFile";
 import {
   Backend,
@@ -44,14 +43,19 @@ export interface RenderedFile {
  *
  * A file renders when it emits at least one declaration or re-exports another
  * rendered file, so barrel files become Dart `export` libraries.
+ *
+ * Files are keyed by their canonical identity (I-09); `displayOf` names a
+ * file the way the user spelled it, and decides where its library lands and
+ * what its diagnostics call it. `inputRoot` is expected in the same
+ * spelling, so a symlinked input's library stays under its own directory.
  */
 export function renderAllFiles(
   program: LinkedProgram,
   outDir: string,
   inputRoot: string,
-  debug = false,
   backend: Backend = createPackageJsBackend(),
   session?: RenderSession,
+  displayOf: (path: string) => string = (path) => path,
 ): Map<string, RenderedFile> {
   const fileGroups = groupSymbolsByFile(program.symbols);
 
@@ -77,6 +81,12 @@ export function renderAllFiles(
   const reexportsRendered = (record: ResolvedModuleExport): boolean => {
     if (namespaceTargets(record).length > 0) return true;
     if (record.kind === "star") return record.targetFile !== undefined && emitting.has(record.targetFile);
+    if (record.kind === "assignment") {
+      // `export default X` / `export = X` re-export a declaration too (I-18):
+      // a barrel whose only export is one still becomes a library, and the
+      // one says what the entry exposes (HD-18: the declaration's own name).
+      return record.targets.some((fqn) => emitting.has(sourceFileOfFQN(fqn)));
+    }
     if (record.kind !== "named") return false;
     if (record.targetFile !== undefined && emitting.has(record.targetFile)) return true;
     // A name re-exported through a chain or an import is declared elsewhere.
@@ -104,13 +114,13 @@ export function renderAllFiles(
   const outputPathOfFile = new Map<string, string>();
   const ownerOfOutput = new Map<string, string>();
   for (const file of [...emitting].sort()) {
-    const outputPath = deriveOutputPath(file, inputRoot, outDir);
+    const outputPath = deriveOutputPath(displayOf(file), inputRoot, outDir);
     const collision = ownerOfOutput.get(outputPath);
     if (collision) {
       throw new TranspileException(
-        `Output path collision: ${collision} and ${file} both map to ${outputPath}`,
+        `Output path collision: ${displayOf(collision)} and ${displayOf(file)} both map to ${outputPath}`,
         "OUTPUT_PATH_COLLISION",
-        file,
+        displayOf(file),
       );
     }
     ownerOfOutput.set(outputPath, file);
@@ -142,18 +152,18 @@ export function renderAllFiles(
     const symbols = fileGroups.get(sourceFile) ?? [];
     const library = libraries.get(sourceFile)!;
     rendered.set(outputPath, {
-      sourceFile,
+      sourceFile: displayOf(sourceFile),
       outputPath,
       content: library.content,
       symbolCount: symbols.reduce(
         (count, symbol) => count + symbol.facets.filter((facet) => facet.emit).length,
         0,
       ),
-      diagnostics: library.diagnostics,
+      diagnostics: library.diagnostics.map((diagnostic) => ({
+        ...diagnostic,
+        file: displayOf(diagnostic.file),
+      })),
     });
-    if (debug && library.diagnostics.length > 0) {
-      console.log(`  ⚠️  ${outputPath}: ${library.diagnostics.length} backend diagnostic(s)`);
-    }
   }
   const support = libraries.get(SUPPORT_LIBRARY);
   if (support && supportPath) {
@@ -166,25 +176,6 @@ export function renderAllFiles(
     });
   }
   return rendered;
-}
-
-/**
- * Writes rendered files to disk. The impure half of the emission phase.
- */
-export async function writeAllFiles(
-  files: Map<string, RenderedFile>,
-  debug: boolean,
-): Promise<void> {
-  for (const [outputPath, file] of files) {
-    await mkdir(dirname(outputPath), { recursive: true });
-    await writeFile(outputPath, file.content, "utf-8");
-
-    if (debug) {
-      console.log(
-        `  📝 ${file.sourceFile} → ${outputPath} (${file.symbolCount} symbols)`,
-      );
-    }
-  }
 }
 
 /**
@@ -216,6 +207,17 @@ function deriveOutputPath(
   outDir: string,
 ): string {
   let relPath = relative(inputRoot, sourceFile);
+
+  // There is no relative path to another Windows drive or UNC share; such a
+  // dependency goes under a folder named after it (`D/lib`, `server/share/lib`),
+  // so no output path is absolute. Drive letters differ by case only in spelling.
+  if (isAbsolute(relPath)) {
+    const root = rootOf(relPath);
+    relPath =
+      root.toLowerCase() === rootOf(inputRoot).toLowerCase()
+        ? relative(inputRoot, rootOf(inputRoot) + relPath.slice(root.length))
+        : `${root.replace(/:/g, "")}${relPath.slice(root.length)}`.replace(/^\/+/, "");
+  }
 
   // Strip leading "../" so dependency files outside inputRoot stay in outDir.
   const segments = relPath.split(/[\\/]/);

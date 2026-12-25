@@ -1,11 +1,15 @@
 import { mkdtemp, mkdir, rm, writeFile } from "fs/promises";
+import { realpathSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { Transpiler, AnalysisReport, RenderReport } from "../../src/transpiler";
+import { toCorePath } from "../../src/api/node";
+import { OutputTarget } from "../../src/engine/emitter/targets";
 import { Symbol } from "../../src/symbol";
 
 export interface TestProject {
   root: string;
+  /** Absolute path by the relative name the source was written under — a core path, the FQNs' own form. */
   files: Map<string, string>;
   analysis: AnalysisReport;
   symbols: ReadonlyMap<string, readonly Symbol[]>;
@@ -16,14 +20,22 @@ export async function withTestProject<T>(
   run: (project: TestProject) => Promise<T> | T,
   options: { tsConfig?: object } = {},
 ): Promise<T> {
-  const root = await mkdtemp(join(tmpdir(), "dartify-s2-"));
+  // Under the real path of the temp directory: a file's identity is its real
+  // path (I-09), and a `/var`-style symlinked tmpdir would make the FQNs the
+  // tests spell differ from them.
+  const root = await mkdtemp(join(realpathSync(tmpdir()), "dartify-s2-"));
   const files = new Map<string, string>();
+  const natives: string[] = [];
   try {
     for (const [relativePath, source] of Object.entries(sources)) {
       const file = join(root, relativePath);
       await mkdir(dirname(file), { recursive: true });
       await writeFile(file, source, "utf8");
-      files.set(relativePath, file);
+      // The map holds core paths: the tests build FQNs from them and the core
+      // keys everything by `/` separators, whatever the platform's native ones
+      // are (I-12). The Transpiler gets the native paths.
+      files.set(relativePath, toCorePath(file));
+      natives.push(file);
     }
 
     let tsConfigFilePath: string | undefined;
@@ -37,7 +49,7 @@ export async function withTestProject<T>(
     }
 
     const { analysis, program } = await new Transpiler({
-      files: [...files.values()],
+      files: natives,
       tsConfigFilePath,
     }).analyzeProgram();
     return await run({
@@ -53,8 +65,9 @@ export async function withTestProject<T>(
 
 export async function renderTestProject(
   sources: Record<string, string>,
+  target?: OutputTarget,
 ): Promise<RenderReport> {
-  const root = await mkdtemp(join(tmpdir(), "dartify-s2-render-"));
+  const root = await mkdtemp(join(realpathSync(tmpdir()), "dartify-s2-render-"));
   try {
     const files: string[] = [];
     for (const [relativePath, source] of Object.entries(sources)) {
@@ -63,7 +76,7 @@ export async function renderTestProject(
       await writeFile(file, source, "utf8");
       files.push(file);
     }
-    return await new Transpiler({ files, outDir: join(root, "out") }).render();
+    return await new Transpiler({ files, outDir: join(root, "out"), ...(target ? { target } : {}) }).render();
   } finally {
     await rm(root, { recursive: true, force: true });
   }

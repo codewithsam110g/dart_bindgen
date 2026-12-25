@@ -7,9 +7,20 @@ import { parseEnum } from "../../src/engine/parser/enum";
 import { parseType } from "../../src/engine/parser/type/type";
 import { TypeKind } from "../../src/ir/type";
 import { codeOnly, fileNameMatrix, hostileFiles, injectedNames, MARKERS, TERMINATORS } from "../dart/hostile-text";
-import { withTestProgram } from "../linker/test-program";
+import { withTestProgram as withTestProgramDefault, type TestProgram, type TestProgramOptions } from "../linker/test-program";
 import { createStatementNode, createTypeNode } from "../test-helper";
 import * as ts from "ts-morph";
+
+/**
+ * Every test here asserts the package:js shape — the shape the default produced
+ * before D-43 moved it — so the target is named once here rather than left to
+ * the default at every call.
+ */
+const withTestProgram = <T>(
+  sources: Record<string, string>,
+  options: TestProgramOptions,
+  run: (program: TestProgram) => Promise<T> | T,
+): Promise<T> => withTestProgramDefault(sources, { ...options, target: "package:js" }, run);
 
 /**
  * Text and URI legality (HG-5): whatever text a declaration file contains,
@@ -25,7 +36,7 @@ const LS = String.fromCharCode(0x2028);
 const PS = String.fromCharCode(0x2029);
 
 const dart = async (source: string, fileName = "/lib.d.ts") => {
-  const result = await Transpiler.transpileFromString(source, { fileName });
+  const result = await Transpiler.transpileFromString(source, { fileName, target: "package:js" });
   expect(result.errors).toEqual([]);
   return result.content;
 };
@@ -199,7 +210,7 @@ describe("HG5-1 on the whole hostile fixture", () => {
     const { dart: output } = await hostileOutput();
     for (const [file, text] of output) {
       // The shared support library is one fixed text, with bodies; nothing in it comes from the input.
-      if (file === "dartify_support.dart") continue;
+      if (file === "dart_bindgen_support.dart") continue;
       const code = codeOnly(text);
       // Every statement of the code that remains starts a known Dart construct: nothing the input wrote
       // can add a statement of its own.
@@ -238,7 +249,7 @@ describe("HG5-2: file names in directives (CA-11, DAR-014)", () => {
     ["main.dart", "😀.dart", "%F0%9F%98%80.dart"],
     ["main.dart", "sub dir/x#.dart", "sub%20dir/x%23.dart"],
     ["a/main.dart", "b/c d.dart", "../b/c%20d.dart"],
-    ["main.dart", "dartify_support.dart", "dartify_support.dart"],
+    ["main.dart", "dart_bindgen_support.dart", "dart_bindgen_support.dart"],
     ["main.dart", "dart:core.dart", "dart%3Acore.dart"],
     ["main.dart", "package:x.dart", "package%3Ax.dart"],
   ])("%s → %s is %s", (from, to, uri) => {

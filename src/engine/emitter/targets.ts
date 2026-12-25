@@ -9,7 +9,7 @@ import { createPackageJsBackend } from "./packagejs/index";
  */
 export const OUTPUT_TARGETS = ["package:js", "js_interop"] as const;
 export type OutputTarget = (typeof OUTPUT_TARGETS)[number];
-export const DEFAULT_TARGET: OutputTarget = "package:js";
+export const DEFAULT_TARGET: OutputTarget = "js_interop";
 
 export function isOutputTarget(value: string): value is OutputTarget {
   return (OUTPUT_TARGETS as readonly string[]).includes(value);
@@ -19,9 +19,14 @@ export interface BackendOptions {
   target?: OutputTarget;
   /** The global that module libraries are reached through (`--js-root`). */
   jsRoot?: string;
+  /** The root's value is the module's default export itself (`--root-is-default`, I-16). */
+  rootIsDefault?: boolean;
 }
 
 export function createBackend(options: BackendOptions = {}): Backend {
-  const shared = options.jsRoot ? { jsRoot: options.jsRoot } : {};
+  const shared = {
+    ...(options.jsRoot ? { jsRoot: options.jsRoot } : {}),
+    ...(options.rootIsDefault ? { rootIsDefault: true } : {}),
+  };
   return (options.target ?? DEFAULT_TARGET) === "js_interop" ? createJsInteropBackend(shared) : createPackageJsBackend(shared);
 }

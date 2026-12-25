@@ -51,4 +51,14 @@ void main() {
   print(trigger.calls);
   // A global interface of a module class's name, extending that class.
   print(Howl('abc').play());
+  // Overloaded methods one key from two supertypes: each `_N` name is restated.
+  final widget = Widget();
+  print(widget.setSize_1(3));
+  print(widget.setSize_2(3, 4));
+  // The siblings reached through a supertype that declares the plain key.
+  final carrier = Carrier();
+  print(carrier.setTexture_1('a'));
+  print(carrier.setTexture_2('b', 2));
+  // A `call` method from two supertypes' call signatures.
+  print(fnHolder(4));
 }

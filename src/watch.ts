@@ -24,9 +24,10 @@
  * compiler state (task 4.11). Its output is identical to a fresh
  * `Transpiler.render()` (`test/watch.test.ts`).
  */
-import { existsSync } from "fs";
+import { existsSync, lstatSync, readlinkSync, statSync } from "fs";
 import { mkdir, rm, writeFile } from "fs/promises";
-import { dirname, resolve } from "path";
+import { basename, dirname, join, resolve } from "path";
+import { createNodeFileSystem, toCorePath } from "./api/node";
 import { ResolvedModuleExport } from "@/symbol/exports";
 import { linkModuleExports, ModuleExportRecord, ModuleExportTable } from "@/symbol/exports";
 import { Symbol, SymbolFacet } from "@/symbol";
@@ -50,6 +51,7 @@ import {
   generateSymbols,
   GenerationDiagnostic,
   StatementCache,
+  statementReadsChecker,
   syntacticDiagnosticsOf,
 } from "@engine/phase/symbolGeneration";
 import {
@@ -63,6 +65,7 @@ import {
 import { renderAllFiles, RenderedFile } from "@engine/phase/emitterPhase";
 import {
   AnalysisReport,
+  expandInputs,
   ResolutionRun,
   resolvedInputRoot,
   TranspileException,
@@ -99,6 +102,10 @@ interface FileState {
   fileKey: string;
   /** Identifier tokens of the file text, to test whether a change concerns it. */
   tokens: Set<string>;
+  /** Holds a statement `statementReadsChecker` is true for. */
+  readsChecker: boolean;
+  /** Adds to another module's declarations (`declare module "x"`), which the checker merges. */
+  augments: boolean;
 }
 
 export interface WatchTimings {
@@ -133,7 +140,8 @@ function toForwardSlash(path: string): string {
 }
 
 export class WatchSession {
-  private readonly run: ResolutionRun;
+  private run: ResolutionRun;
+  private readonly tsConfigFilePath: string | undefined;
   private readonly files: string[];
   private readonly outDir: string;
   private readonly write: boolean;
@@ -146,6 +154,15 @@ export class WatchSession {
   private liveFiles: Set<string> | undefined;
   private readonly statementCaches = new Map<string, StatementCache>();
   private built = false;
+  /** Every path that resolved through a symbolic link, with where it led. */
+  private readonly links = new Map<string, string>();
+  /** The links themselves the last build read through, with where each led (`linkPaths`). */
+  private linkTargets = new Map<string, string>();
+  /** The live files whose own path passes a link, by the real path an edit may be reported under. */
+  private readonly readThroughLink = new Map<string, string[]>();
+  /** Every file and link the session has read or read through: one that is gone may come back. */
+  private readonly known = new Set<string>();
+  private readonly realpath: (path: string) => string;
 
   constructor(options: WatchSessionOptions) {
     if (!Array.isArray(options.files) || options.files.length === 0) {
@@ -155,8 +172,11 @@ export class WatchSession {
     this.outDir = options.outDir || "./dart_out";
     this.write = options.write ?? true;
     this.inputRoot = options.inputRoot ? resolve(options.inputRoot) : undefined;
-    this.backend = createBackend({ jsRoot: options.jsRoot, target: options.target });
-    this.run = new ResolutionRun(this.files, options.tsConfigFilePath);
+    this.backend = createBackend({ jsRoot: options.jsRoot, rootIsDefault: options.rootIsDefault, target: options.target });
+    const fileSystem = createNodeFileSystem();
+    this.realpath = (path) => fileSystem.realpath!(path);
+    this.tsConfigFilePath = options.tsConfigFilePath ? toCorePath(resolve(options.tsConfigFilePath)) : undefined;
+    this.run = this.createRun();
   }
 
   /**
@@ -174,41 +194,21 @@ export class WatchSession {
       return Math.round(elapsed * 10) / 10;
     };
 
-    // Resolution: refresh changed files in the long-lived project.
+    // Resolution: refresh changed files in the long-lived project. The
+    // project knows files by their canonical identity (I-09), so a changed
+    // file is canonicalized before it is looked up, whatever the caller
+    // spelled it with. A file a relative import reaches through a link is the
+    // exception: the compiler knows it by the path through the link.
     const changedFiles = changed
-      ? new Set([...changed].map((file) => toForwardSlash(resolve(file))))
+      ? new Set(
+          [...changed].flatMap((file) => {
+            const canonical = this.run.canonicalOf(resolve(file));
+            return [canonical, ...(this.readThroughLink.get(canonical) ?? [])];
+          }),
+        )
       : undefined;
-    if (changedFiles && this.built) {
-      // A created or deleted file can change what an import resolves to.
-      const project = this.run.project;
-      if ([...changedFiles].some((file) => (project.getSourceFile(file) !== undefined) !== existsSync(file))) {
-        this.run.invalidateResolutions();
-      }
-      // The compiler keeps an unchanged file's resolved imports, even to a
-      // file that is gone; its importers are re-read so that they resolve
-      // again (DAR-016) and no stale node of the deleted file is reached.
-      const deleted = new Set(
-        [...changedFiles].filter((file) => project.getSourceFile(file) !== undefined && !existsSync(file)),
-      );
-      const importersOfDeleted =
-        deleted.size === 0
-          ? []
-          : project.getSourceFiles().filter((sourceFile) => {
-              const path = toForwardSlash(sourceFile.getFilePath());
-              return !deleted.has(path) && (referencedFiles(sourceFile) ?? []).some((file) => deleted.has(file));
-            });
-      for (const file of changedFiles) {
-        const sourceFile = this.run.project.getSourceFile(file);
-        if (sourceFile) sourceFile.refreshFromFileSystemSync();
-        // A file the project never loaded may be one an import could not find
-        // before (DAR-016): loading it makes the compiler resolve that import
-        // again; `resolveAndCategorize` drops it if nothing reaches it.
-        else if (existsSync(file)) this.run.project.addSourceFileAtPath(file);
-      }
-      for (const importer of importersOfDeleted) {
-        if (!importer.wasForgotten()) importer.replaceWithText(importer.getFullText());
-      }
-    }
+    let resolutionsChanged = false;
+    if (this.built) resolutionsChanged = this.refresh(changedFiles ?? new Set());
     this.run.resolveAndCategorize();
     const programFiles = [...this.run.inputFiles, ...this.run.packageDepFiles];
     const live = new Set(programFiles.map(([file]) => file));
@@ -217,6 +217,13 @@ export class WatchSession {
       this.liveFiles.size !== live.size ||
       [...live].some((file) => !this.liveFiles!.has(file));
     this.liveFiles = live;
+    this.linkTargets = new Map(this.findLinks().map((link) => [link, this.realpath(link)]));
+    for (const path of [...live, ...this.links.keys(), ...this.linkTargets.keys()]) this.known.add(path);
+    this.readThroughLink.clear();
+    for (const file of this.linkTargets.size > 0 ? live : []) {
+      const real = this.realpath(file);
+      if (real !== file) this.readThroughLink.set(real, [...(this.readThroughLink.get(real) ?? []), file]);
+    }
     const seeds = this.seedFiles(changedFiles, live, fileSetChanged);
     const unchanged = fileSetChanged
       ? undefined
@@ -234,6 +241,7 @@ export class WatchSession {
     for (const [file, state] of this.states) {
       if (!live.has(file) && state.declaresGlobals) globalsRemoved = true;
     }
+    const readers = this.built ? this.checkerReaders(seeds, live) : [];
     for (const file of [...this.states.keys()]) if (!live.has(file)) this.states.delete(file);
     for (const file of [...this.statementCaches.keys()]) if (!live.has(file)) this.statementCaches.delete(file);
     const sources = new Map(programFiles);
@@ -294,7 +302,11 @@ export class WatchSession {
         }
       }
     };
-    const queue = scriptChanged ? [...live] : [...seeds];
+    const queue = scriptChanged ? [...live] : [...seeds, ...readers];
+    // Replaying a file's statements is safe only when nothing else changed:
+    // a replayed statement keeps what its names meant in the last build.
+    const editedFiles = [...(changedFiles ?? [])].filter((file) => live.has(file) || this.states.has(file));
+    const oneFileEdited = !resolutionsChanged && editedFiles.length <= 1;
     while (queue.length > 0) {
       const file = queue.shift()!;
       if (dirty.has(file)) continue;
@@ -306,7 +318,7 @@ export class WatchSession {
       // A seed re-bound because its imports resolve elsewhere is not its own
       // edit either (DAR-016).
       const ownEdit = seeds.has(file) && (!changedFiles || changedFiles.has(file) || !this.states.has(file));
-      if (!ownEdit || scriptChanged) this.statementCaches.delete(file);
+      if (!ownEdit || scriptChanged || !oneFileEdited) this.statementCaches.delete(file);
       let statementCache = this.statementCaches.get(file);
       if (!statementCache) this.statementCaches.set(file, (statementCache = new Map()));
       const previous = this.states.get(file);
@@ -412,8 +424,16 @@ export class WatchSession {
       linkDiagnostics.push(...state.linkDiagnostics);
     }
     // In a cold run's file order (inputs, then dependencies, each sorted), not
-    // the order the states were first built in, so both report one list.
-    for (const [file] of programFiles) generation.push(...(this.states.get(file)?.generation ?? []));
+    // the order the states were first built in, so both report one list. A
+    // failure names the file the way the user spelled it (I-09).
+    for (const [file] of programFiles) {
+      generation.push(
+        ...(this.states.get(file)?.generation ?? []).map((diagnostic) => ({
+          ...diagnostic,
+          file: this.run.displayOf(diagnostic.file),
+        })),
+      );
+    }
     linkDiagnostics.sort((a, b) =>
       `${a.ownerFQN}\u0000${a.writtenName}`.localeCompare(`${b.ownerFQN}\u0000${b.writtenName}`),
     );
@@ -428,16 +448,22 @@ export class WatchSession {
     // emitted libraries moves shared support; the backend sees it, because a
     // library's cache key holds the support placement it was rendered under
     // (DAR-017: the number of loaded files is not the number of libraries).
-    const inputRoot = this.inputRoot ?? resolvedInputRoot(resolution.inputFiles);
+    const inputRoot = this.inputRoot ? toCorePath(this.inputRoot) : resolvedInputRoot(resolution.inputFiles);
     const renderDirty =
       !this.rendered || heritageChanged
         ? new Set(live)
         : new Set([...dirty, ...heritageDependents(table, memberChanged)]);
     this.rendered = true;
-    const files = renderAllFiles(program, this.outDir, inputRoot, false, this.backend, {
+    // The pipeline names outputs relative to the output directory; a session
+    // writes them under it.
+    const files = new Map<string, RenderedFile>();
+    for (const [relativePath, file] of renderAllFiles(program, "", inputRoot, this.backend, {
       dirty: renderDirty,
       cache: this.renderCache,
-    });
+    }, this.run.displayOf)) {
+      const outputPath = join(this.outDir, ...relativePath.split("/"));
+      files.set(outputPath, { ...file, outputPath });
+    }
     const renderTime = lap();
 
     // Write only what changed; remove outputs that no longer exist.
@@ -462,7 +488,7 @@ export class WatchSession {
     this.built = true;
 
     return {
-      analysis: { resolution, generation, link: report },
+      analysis: { resolution, generation, link: report, displayOf: this.run.displayOf },
       program,
       files,
       rebuilt: [...dirty].sort(),
@@ -480,12 +506,178 @@ export class WatchSession {
   }
 
   /**
+   * Brings the long-lived project up to date with the disk. Returns whether an
+   * import may now resolve elsewhere.
+   *
+   * A removed or retargeted link changes no file the project holds, and is
+   * often reported as a directory or not at all, so the links are checked, not
+   * only `changed`. Then the session starts over: the compiler keeps what
+   * unchanged files resolved to, and these events are rare. A live file found
+   * gone without being named (its folder was removed) is added to `changed`.
+   */
+  private refresh(changed: Set<string>): boolean {
+    const moved = [...this.links, ...this.linkTargets].some(([link, target]) => this.realpath(link) !== target);
+    if (moved || [...changed].some((file) => statSync(file, { throwIfNoEntry: false })?.isDirectory())) {
+      this.restart();
+      return true;
+    }
+    const project = this.run.project;
+    for (const file of this.liveFiles ?? []) if (!existsSync(file)) changed.add(file);
+    // A created or deleted file can change what an import resolves to.
+    const resolutionsChanged = [...changed].some(
+      (file) => (project.getSourceFile(file) !== undefined) !== existsSync(file),
+    );
+    if (resolutionsChanged) this.run.invalidateResolutions();
+    // The compiler keeps an unchanged file's resolved imports, even to a
+    // file that is gone; its importers are re-read so that they resolve
+    // again (DAR-016) and no stale node of the deleted file is reached.
+    const deleted = new Set(
+      [...changed].filter((file) => project.getSourceFile(file) !== undefined && !existsSync(file)),
+    );
+    const importersOfDeleted =
+      deleted.size === 0
+        ? []
+        : project.getSourceFiles().filter((sourceFile) => {
+            const path = toForwardSlash(sourceFile.getFilePath());
+            return !deleted.has(path) && (referencedFiles(sourceFile) ?? []).some((file) => deleted.has(file));
+          });
+    for (const file of changed) {
+      const sourceFile = project.getSourceFile(file);
+      if (sourceFile) sourceFile.refreshFromFileSystemSync();
+      // A file the project never loaded may be one an import could not find
+      // before (DAR-016): loading it makes the compiler resolve that import
+      // again; `resolveAndCategorize` drops it if nothing reaches it.
+      else if (existsSync(file)) project.addSourceFileAtPath(file);
+    }
+    for (const importer of importersOfDeleted) {
+      if (!importer.wasForgotten()) importer.replaceWithText(importer.getFullText());
+    }
+    return resolutionsChanged;
+  }
+
+  /** Forgets everything but what was written, so the next build is a cold one. */
+  private restart(): void {
+    this.links.clear();
+    this.states.clear();
+    this.statementCaches.clear();
+    this.renderCache.clear();
+    this.liveFiles = undefined;
+    this.rendered = false;
+    this.built = false;
+    this.run = this.createRun();
+  }
+
+  private createRun(): ResolutionRun {
+    const fileSystem = createNodeFileSystem();
+    return new ResolutionRun(
+      this.files.map((file) => toCorePath(resolve(file))),
+      {
+        fileSystem: {
+          ...fileSystem,
+          realpath: (path) => {
+            const real = this.realpath(path);
+            if (real !== path) this.links.set(path, real);
+            return real;
+          },
+        },
+        expandInputs,
+        ...(this.tsConfigFilePath ? { tsConfigFilePath: this.tsConfigFilePath } : {}),
+      },
+    );
+  }
+
+  /**
+   * Whether creating or removing the directory or link at `path` can change the
+   * output: it holds, or is, something the program was read through. `path` may
+   * pass a link itself (a project opened as `/tmp/x`, which is `/private/tmp/x`),
+   * where the session knows its files by their real path (D-51).
+   */
+  public readsThrough(path: string): boolean {
+    const written = toCorePath(resolve(path));
+    const real = this.realPlaceOf(written);
+    return [...this.known].some((file) =>
+      [written, real].some((target) => file === target || file.startsWith(`${target}/`)),
+    );
+  }
+
+  /** Where a file or link is, with the links on the way to it resolved: what a link leads to is not the link. */
+  private realPlaceOf(path: string): string {
+    return toCorePath(join(this.realpath(toCorePath(dirname(path))), basename(path)));
+  }
+
+  /**
+   * The symbolic links the last build read a file through, each as the link
+   * itself (`node_modules/pkg`, not a file below it).
+   */
+  public linkPaths(): string[] {
+    return [...this.linkTargets.keys()];
+  }
+
+  /**
+   * Every link on the way to a file the program holds: in the path the file was
+   * asked for under, in its own (the compiler resolves no link in a relative
+   * import, so nothing else tells of `./vendor/pkg`), and in what a link found
+   * so leads to.
+   */
+  private findLinks(): string[] {
+    const seen = new Set<string>();
+    const found: string[] = [];
+    const visit = (start: string): void => {
+      for (let path = start; !seen.has(path); path = toCorePath(dirname(path))) {
+        seen.add(path);
+        if (!lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) continue;
+        found.push(path);
+        const target = toCorePath(resolve(this.realpath(toCorePath(dirname(path))), readlinkSync(path)));
+        visit(target);
+        visit(this.realPlaceOf(target));
+      }
+    };
+    for (const file of [...this.links.keys(), ...(this.liveFiles ?? [])]) visit(file);
+    return found.sort();
+  }
+
+  /**
    * The source files the last build read, inputs and the files they import,
    * outside any `node_modules` directory: what a file-system watch has to
    * cover to see every edit that can change the output.
    */
   public sourceFiles(): string[] {
     return [...(this.liveFiles ?? [])].filter((file) => !/(^|\/)node_modules\//.test(file)).sort();
+  }
+
+  /**
+   * The files whose checker answers may have moved: those holding a statement
+   * that reads the checker, among the changed files' transitive importers. An
+   * augmenting file changes the declarations of what it imports, so their
+   * importers count too. Called before removed files leave `states`.
+   */
+  private checkerReaders(seeds: ReadonlySet<string>, live: ReadonlySet<string>): string[] {
+    const dependents = new Map<string, string[]>();
+    for (const [file, state] of this.states) {
+      for (const dependency of state.dependencies) {
+        const list = dependents.get(dependency);
+        if (list) list.push(file);
+        else dependents.set(dependency, [file]);
+      }
+    }
+    const queue = [...seeds, ...[...this.states.keys()].filter((file) => !live.has(file))];
+    for (const file of [...queue]) {
+      const state = this.states.get(file);
+      const sourceFile = live.has(file) ? this.run.project.getSourceFile(file) : undefined;
+      if (!state?.augments && !(sourceFile && augments(sourceFile))) continue;
+      queue.push(...(state?.dependencies ?? []), ...((sourceFile && referencedFiles(sourceFile)) ?? []));
+    }
+    const reached = new Set(queue);
+    for (let index = 0; index < queue.length; index++) {
+      for (const dependent of dependents.get(queue[index]) ?? []) {
+        if (reached.has(dependent)) continue;
+        reached.add(dependent);
+        queue.push(dependent);
+      }
+    }
+    return [...reached].filter(
+      (file) => !seeds.has(file) && live.has(file) && this.states.get(file)?.readsChecker,
+    );
   }
 
   /** Files to regenerate first: changed or new files; everything on the first build. */
@@ -572,6 +764,8 @@ export class WatchSession {
       lightKey: keys.lightKey,
       fileKey: keys.fileKey,
       tokens: new Set(sourceFile.getFullText().match(/[A-Za-z_$][\w$]*/g) ?? []),
+      readsChecker: sourceFile.getStatements().some(statementReadsChecker),
+      augments: augments(sourceFile),
     };
   }
 
@@ -953,6 +1147,11 @@ function referencedFiles(sourceFile: import("ts-morph").SourceFile): string[] | 
   } catch {
     return undefined;
   }
+}
+
+/** Over-approximates: `declare module "x"` in a module file augments "x". */
+function augments(sourceFile: import("ts-morph").SourceFile): boolean {
+  return isModule(sourceFile) && /\bdeclare\s+module\s*["']/.test(sourceFile.getFullText());
 }
 
 function isModule(sourceFile: { compilerNode: unknown }): boolean {

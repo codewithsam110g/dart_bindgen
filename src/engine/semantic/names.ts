@@ -21,7 +21,7 @@ import { TypeKind } from "@ir/type";
 import { forEachIRType } from "@ir/visit";
 import { Symbol, SymbolFacet } from "@/symbol";
 import { sourceFileOfFQN } from "@/symbol/fqn";
-import { legalDartName } from "./keywords";
+import { DartIdentifierContext, legalDartName } from "./keywords";
 import { SemanticReport } from "./types";
 
 /**
@@ -33,21 +33,75 @@ export function assignSemanticNames(
   report: SemanticReport,
   publicNames: ReadonlyMap<string, string> = new Map(),
 ): void {
-  renameOverloads(draft, report);
+  // RS-32: the overload number each group member carries in its `dartName`.
+  // The `dart:js_interop` name of a literal-keyed overload builds on the
+  // allocated name without that number, and recovering it by splitting an
+  // identifier is forbidden (D-11), so the number is recorded while it is
+  // known and the base is rebased where the final name is allocated.
+  const overloadNumbers = new Map<IRBindingName, OverloadNumberInfo>();
+  renameOverloads(draft, report, overloadNumbers);
   for (const [fqn, group] of draft) {
     for (const symbol of group) {
       for (const facet of symbol.facets) {
-        assignMemberNames(fqn, facet.ir, report);
+        assignMemberNames(fqn, facet.ir, report, overloadNumbers, publicNames.get(fqn));
         assignNestedNames(facet.ir, report);
       }
     }
   }
-  allocateTopLevelNames(draft, report, publicNames);
+  allocateTopLevelNames(draft, report, publicNames, overloadNumbers);
+}
+
+/**
+ * The base an overload member's `dart:js_interop` name builds on (RS-32),
+ * recorded while the number is known: the numbered name escaped the way the
+ * allocation escapes it, without the number. `legalDartName` never appends to
+ * an identifier, so the `_<number>` suffix always survives the escaping; the
+ * fallback keeps the base usable if that ever stops holding.
+ */
+interface OverloadNumberInfo {
+  /** The numbered name, escaped. */
+  escaped: string;
+  /** The base the `dart:js_interop` name builds on: `escaped` without the number. */
+  base: string;
+}
+
+function overloadNumberInfo(numbered: string, number: number, context: DartIdentifierContext): OverloadNumberInfo {
+  const escaped = legalDartName(numbered, context);
+  const suffix = `_${number}`;
+  const base = escaped.endsWith(suffix)
+    ? escaped.slice(0, -suffix.length)
+    : escaped.replace(/_\d+$/, "");
+  return { escaped, base };
+}
+
+/**
+ * The base of an allocated overload name: the allocation prepends what it
+ * prepends (a `JS$` prefix, a namespace scope, a public name's escape) and may
+ * append a collision suffix after the number, so the base is the recorded one
+ * with whatever the allocation put before the name it allocated in front of
+ * it. Locating the allocated name's anchor — not testing the allocated name's
+ * last segment — keeps a collision suffix that reads like the number (`on_2_2`
+ * for number 2) out of the base. The top-level caller passes the preferred
+ * name too: an exported-only-under-an-alias declaration is allocated under
+ * its public name, which the numbered name recorded at numbering does not
+ * contain.
+ */
+function rebasedOverloadBase(allocated: string, info: OverloadNumberInfo, preferred?: string): string {
+  const anchors = preferred === undefined ? [info.escaped] : [preferred, info.escaped];
+  for (const anchor of anchors) {
+    const at = allocated.indexOf(anchor);
+    if (at < 0) continue;
+    const cut = anchor.lastIndexOf("_");
+    const numbered = cut >= 0 && /^\d+$/.test(anchor.slice(cut + 1));
+    return allocated.slice(0, at) + (numbered ? anchor.slice(0, cut) : info.base);
+  }
+  return info.base;
 }
 
 function renameOverloads(
   draft: ReadonlyMap<string, readonly Symbol[]>,
   report: SemanticReport,
+  overloadNumbers: Map<IRBindingName, OverloadNumberInfo>,
 ): void {
   for (const [fqn, group] of draft) {
     const symbol = group[0];
@@ -60,6 +114,13 @@ function renameOverloads(
         const declaration = facet.ir as IRFunction;
         declaration.dartName = `${declaration.name}_${index + 1}`;
         declaration.jsName = declaration.name;
+        const info = overloadNumberInfo(
+          declaration.dartName,
+          index + 1,
+          facet.namespace === "value" ? "value" : "type",
+        );
+        declaration.overloadBase = info.base;
+        overloadNumbers.set(declaration, info);
       });
       report.overloadGroupsRenamed++;
       report.overloadsRenamed += ordered.length;
@@ -89,6 +150,9 @@ function renameOverloads(
           method.dartName = `${method.name}_${index + 1}`;
           // The parser already read the key a quoted or numeric name binds.
           method.jsName ??= method.name;
+          const info = overloadNumberInfo(method.dartName, index + 1, "member");
+          method.overloadBase = info.base;
+          overloadNumbers.set(method, info);
         });
         report.overloadGroupsRenamed++;
         report.overloadsRenamed += methods.length;
@@ -104,12 +168,27 @@ interface TopLevelEntry {
   scopeSegments: string[];
   /** The name is the declaration's public API name, so it is allocated first. */
   isPublicName: boolean;
+  /**
+   * The name is an overload's number (`fn_1`), which TypeScript does not know:
+   * it gives way to every name TypeScript does (D-65).
+   */
+  isMadeUp: boolean;
+}
+
+/**
+ * `declare class Point` with `declare function Point`, or an exported class
+ * with a global `var` of its name (howler's `Howl`): the class keeps the name.
+ */
+export function isClassBesideValue(symbol: Symbol): boolean {
+  const kinds = symbol.facets.map((facet) => facet.ir.kind);
+  return kinds.includes(IRDeclKind.Class) && (kinds.includes(IRDeclKind.Function) || kinds.includes(IRDeclKind.Variable));
 }
 
 function allocateTopLevelNames(
   draft: ReadonlyMap<string, readonly Symbol[]>,
   report: SemanticReport,
   publicNames: ReadonlyMap<string, string>,
+  overloadNumbers: ReadonlyMap<IRBindingName, OverloadNumberInfo>,
 ): void {
   const byFile = new Map<string, TopLevelEntry[]>();
   for (const [fqn, group] of draft) {
@@ -120,7 +199,8 @@ function allocateTopLevelNames(
     const hasSeparateValue = symbol.facets.some(
       (facet) => facet.namespace === "value",
     );
-    const isDual = hasSeparateType && hasSeparateValue;
+    // A class is a type too: beside another value of its name it keeps the name (D-67).
+    const isDual = (hasSeparateType && hasSeparateValue) || isClassBesideValue(symbol);
     const publicName = publicNames.get(fqn);
     for (const facet of symbol.facets) {
       if (!facet.emit) continue;
@@ -143,6 +223,7 @@ function allocateTopLevelNames(
         preferred,
         scopeSegments: dartScopeSegments(facet),
         isPublicName: publicName !== undefined,
+        isMadeUp: overloadNumbers.has(facet.ir),
       };
       const file = sourceFileOfFQN(fqn);
       const entries = byFile.get(file) ?? [];
@@ -154,14 +235,16 @@ function allocateTopLevelNames(
   for (const entries of byFile.values()) {
     const used = new Set<string>();
     entries.sort((a, b) => {
-      const aScoped = a.scopeSegments.length > 0 ? 1 : 0;
-      const bScoped = b.scopeSegments.length > 0 ? 1 : 0;
+      const aScoped = a.scopeSegments.length > 0 && !a.isPublicName ? 1 : 0;
+      const bScoped = b.scopeSegments.length > 0 && !b.isPublicName ? 1 : 0;
       return (
-        Number(b.isPublicName) - Number(a.isPublicName) ||
         aScoped - bScoped ||
+        Number(a.isMadeUp) - Number(b.isMadeUp) ||
+        Number(b.isPublicName) - Number(a.isPublicName) ||
         bySourceOrder(a.facet, b.facet)
       );
     });
+    const preferred = new Set(entries.map((entry) => entry.preferred));
     for (const entry of entries) {
       const allocated = allocateName(
         entry.preferred,
@@ -171,9 +254,12 @@ function allocateTopLevelNames(
           generatedCompanionNames(entry.facet, candidate).every(
             (name) => !used.has(name),
           ),
+        preferred,
       );
       entry.facet.ir.dartName = allocated;
       entry.facet.ir.jsName = entry.facet.ir.name;
+      const info = overloadNumbers.get(entry.facet.ir);
+      if (info !== undefined) entry.facet.ir.overloadBase = rebasedOverloadBase(allocated, info, entry.preferred);
       if (entry.forcedDualValue) report.dualFacetRenames++;
       if (
         allocated !== entry.preferred &&
@@ -195,6 +281,8 @@ function allocateName(
   scopeSegments: readonly string[],
   used: ReadonlySet<string>,
   additionalAvailability: (candidate: string) => boolean = () => true,
+  /** Names allocated later: a suffix must not take one of them. */
+  later: ReadonlySet<string> = new Set(),
 ): string {
   const available = (candidate: string) =>
     !used.has(candidate) && additionalAvailability(candidate);
@@ -208,11 +296,15 @@ function allocateName(
     if (available(candidate)) return candidate;
   }
   let suffix = 2;
-  while (!available(`${preferred}_${suffix}`)) suffix++;
+  while (later.has(`${preferred}_${suffix}`) || !available(`${preferred}_${suffix}`)) suffix++;
   return `${preferred}_${suffix}`;
 }
 
-function generatedCompanionNames(
+/**
+ * Every top-level name a declaration of this name may bring with it, reserved
+ * at allocation; a name chosen later must stay clear of them too.
+ */
+export function generatedCompanionNames(
   facet: SymbolFacet,
   declarationName: string,
 ): string[] {
@@ -282,7 +374,8 @@ function classNeedsInteropExtension(declaration: IRClass): boolean {
   );
 }
 
-function dartScopeSegments(facet: SymbolFacet): string[] {
+/** A scope's part of a Dart name (`B` in `B_Point`), outermost first. */
+export function dartScopeSegments(facet: SymbolFacet): string[] {
   return facet.origin.scopes.flatMap((scope) => {
     if (scope.kind === "global") return [];
     const raw =
@@ -302,7 +395,12 @@ function assignMemberNames(
   ownerFQN: string,
   declaration: IRDeclarationUnion,
   report: SemanticReport,
+  overloadNumbers: ReadonlyMap<IRBindingName, OverloadNumberInfo>,
+  publicName?: string,
 ): void {
+  // The name the type itself gets when its module exports it under another one
+  // only (HD-18): a member of that name would be read as its constructor too.
+  const emittedName = publicName === undefined ? undefined : legalDartName(publicName, "type");
   if (declaration.kind === IRDeclKind.Enum) {
     const owner = declaration as IREnum;
     // Members are static on the enum's class: its own name and every `Object`
@@ -314,7 +412,9 @@ function assignMemberNames(
       (_nodes, name) =>
         name === owner.name ||
         name === legalDartName(owner.name, "type") ||
+        name === emittedName ||
         OBJECT_MEMBER_NAMES.has(name),
+      overloadNumbers,
     );
     return;
   }
@@ -338,8 +438,12 @@ function assignMemberNames(
     accessors.set(key, values);
   }
   groups.push(...accessors.values());
-  allocateMemberGroups(ownerFQN, groups, report, (nodes, name) =>
-    reservedMemberName(owner, nodes, name),
+  allocateMemberGroups(
+    ownerFQN,
+    groups,
+    report,
+    (nodes, name) => name === emittedName || reservedMemberName(owner, nodes, name),
+    overloadNumbers,
   );
 }
 
@@ -394,6 +498,7 @@ function allocateMemberGroups(
   groups: readonly IRBindingName[][],
   report: SemanticReport,
   reserved: (nodes: readonly IRBindingName[], name: string) => boolean = () => false,
+  overloadNumbers: ReadonlyMap<IRBindingName, OverloadNumberInfo> = new Map(),
 ): void {
   const used = new Set<string>();
   for (const nodes of groups) {
@@ -408,6 +513,8 @@ function allocateMemberGroups(
       node.dartName = allocated;
       // Its own spelling: one group can hold two spellings of a key (PLN-008).
       node.jsName ??= node.name;
+      const info = overloadNumbers.get(node);
+      if (info !== undefined) node.overloadBase = rebasedOverloadBase(allocated, info, preferred);
     }
     used.add(allocated);
 

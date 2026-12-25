@@ -239,4 +239,60 @@ describe("the export graph resolves module exports over the whole program (HD-17
       },
     );
   });
+
+  test("export = names a declaration the referenced files declare globally (I-19)", async () => {
+    await withTestProgram(
+      {
+        "decl.d.ts": [
+          "declare const Thing: { x: number };\n",
+          "declare function Widget(): void;\n",
+          "declare namespace Widget { function run(): void; }\n",
+        ].join("\n"),
+        "index.d.ts": '/// <reference path="decl.d.ts" />\nexport = Thing;\n',
+        "widget.d.ts": '/// <reference path="decl.d.ts" />\nexport = Widget;\n',
+      },
+      { inputs: ["index.d.ts", "widget.d.ts"] },
+      ({ program, files }) => {
+        expect(program.moduleExports.diagnostics).toEqual([]);
+        const targetsOf = (file: string) =>
+          program.moduleExports.byFile.get(files.get(file)!)!.flatMap((record) =>
+            record.kind === "assignment" ? record.targets : [],
+          );
+        expect(targetsOf("index.d.ts")).toEqual([`${files.get("decl.d.ts")}::Thing`]);
+        // A merged function and namespace: the declaration and its members,
+        // the way a local `export =` of the same shape resolves.
+        expect(targetsOf("widget.d.ts")).toEqual([
+          `${files.get("decl.d.ts")}::Widget`,
+          `${files.get("decl.d.ts")}::Widget|run`,
+        ]);
+      },
+    );
+  });
+
+  test("export = of a global class and export default of a global resolve too (EXP-5)", async () => {
+    await withTestProgram(
+      {
+        "decl.d.ts": "declare class Gizmo { run(): void }\ndeclare const gadget: { x: number };\n",
+        "class-entry.d.ts": '/// <reference path="decl.d.ts" />\nexport = Gizmo;\n',
+        "default-entry.d.ts": '/// <reference path="decl.d.ts" />\nexport default gadget;\n',
+      },
+      { inputs: ["class-entry.d.ts", "default-entry.d.ts"] },
+      ({ program, files }) => {
+        expect(program.moduleExports.diagnostics).toEqual([]);
+        const recordsOf = (file: string) => program.moduleExports.byFile.get(files.get(file)!)!;
+        expect(recordsOf("class-entry.d.ts")[0]).toMatchObject({
+          kind: "assignment",
+          isDefault: false,
+          expression: "Gizmo",
+          targets: [`${files.get("decl.d.ts")}::Gizmo`],
+        });
+        expect(recordsOf("default-entry.d.ts")[0]).toMatchObject({
+          kind: "assignment",
+          isDefault: true,
+          expression: "gadget",
+          targets: [`${files.get("decl.d.ts")}::gadget`],
+        });
+      },
+    );
+  });
 });

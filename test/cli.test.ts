@@ -1,6 +1,6 @@
 import { ChildProcess, spawn, spawnSync } from "child_process";
-import { existsSync } from "fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "fs/promises";
+import { existsSync, symlinkSync } from "fs";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -94,7 +94,9 @@ describe("syntax errors fail the run and write nothing", () => {
 
   test("type-check errors are not failures: the run succeeds and emits", async () => {
     const root = await project({ "semantic.d.ts": "export declare const a: Missing;\n" });
-    const result = run(root, "-d", "semantic.d.ts", "-o", "out");
+    // The named degradation is the package:js shape; the target is named so the
+    // expectation does not depend on the default (D-43).
+    const result = run(root, "-d", "semantic.d.ts", "--target", "package:js", "-o", "out");
     expect(result.status).toBe(0);
     expect(await readFile(join(root, "out", "semantic.dart"), "utf8")).toContain("typedef Missing = dynamic;");
   });
@@ -339,21 +341,30 @@ describe("js_facade_gen invocation shapes", () => {
 });
 
 describe("--target selects the output format (D-06)", () => {
-  test("the default is package:js; --target js_interop writes dart:js_interop bindings", async () => {
+  test("no --target writes dart:js_interop output for h3.d.ts (the default, D-43)", async () => {
+    const root = await project({});
+    const result = run(root, "-o", "out", resolve("def_files/h3/h3.d.ts"));
+    expect(result.status, result.stderr).toBe(0);
+    const dart = await readFile(join(root, "out", "h3.dart"), "utf8");
+    expect(dart).toContain("extension type");
+    expect(dart).toContain("import 'dart:js_interop';");
+  });
+
+  test("the default is js_interop; --target package:js writes package:js bindings", async () => {
     const root = await project({ "a.d.ts": "export declare function greet(name: string): Promise<string>;\n" });
     expect(run(root, "-o", "plain", "a.d.ts").status).toBe(0);
     const plain = await readFile(join(root, "plain", "a.dart"), "utf8");
-    expect(plain).toContain("import 'package:js/js.dart';");
+    expect(plain).toContain("import 'dart:js_interop';");
+    expect(plain).toContain('@JS("greet")\nexternal JSPromise<JSString> greet(String name);');
 
-    expect(run(root, "-o", "named", "--target", "package:js", "a.d.ts").status).toBe(0);
+    expect(run(root, "-o", "named", "--target", "js_interop", "a.d.ts").status).toBe(0);
     expect(await readFile(join(root, "named", "a.dart"), "utf8")).toBe(plain);
 
-    const result = run(root, "-o", "interop", "--target", "js_interop", "a.d.ts");
+    const result = run(root, "-o", "legacy", "--target", "package:js", "a.d.ts");
     expect(result.status).toBe(0);
-    const dart = await readFile(join(root, "interop", "a.dart"), "utf8");
-    expect(dart).toContain("import 'dart:js_interop';");
-    expect(dart).toContain('@JS("greet")\nexternal JSPromise<JSString> greet(String name);');
-    expect(dart).not.toContain("package:js");
+    const dart = await readFile(join(root, "legacy", "a.dart"), "utf8");
+    expect(dart).toContain("import 'package:js/js.dart';");
+    expect(dart).not.toContain("dart:js_interop");
   });
 
   test("stdout mode prints the js_interop library", async () => {
@@ -382,6 +393,16 @@ describe("watch mode reports like a one-shot run", () => {
       if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
       await new Promise((done) => setTimeout(done, 50));
     }
+  }
+
+  /** Ends the process, and fails if it had ended by itself: `-w` runs until it is stopped. */
+  async function stop(child: ChildProcess): Promise<void> {
+    const ended = child.exitCode ?? child.signalCode;
+    if (ended === null) {
+      child.kill("SIGTERM");
+      await new Promise((done) => child.once("exit", done));
+    }
+    expect(ended, "the watching process ended by itself").toBeNull();
   }
 
   test("warnings, link failures and syntax errors appear on the first build and after edits", async () => {
@@ -413,8 +434,7 @@ describe("watch mode reports like a one-shot run", () => {
       expect(stderr).toMatch(/t\.d\.ts:1:\d+ TS1005 /);
       await until(() => stdout.includes("generation error(s); nothing written"), "the failed-build status");
     } finally {
-      child.kill("SIGTERM");
-      await new Promise((done) => child.once("exit", done));
+      await stop(child);
     }
   }, 90_000);
 
@@ -454,8 +474,138 @@ describe("watch mode reports like a one-shot run", () => {
         "a.dart importing c.dart",
       );
     } finally {
-      child.kill("SIGTERM");
-      await new Promise((done) => child.once("exit", done));
+      await stop(child);
+    }
+  }, 90_000);
+
+  // A link's removal is reported as the link alone, not as a `.ts` file (D-16), and by Node 22 on Linux not at all
+  // (VFY-004). Windows needs a privilege to link.
+  test.skipIf(process.platform === "win32")("removing, restoring and reinstalling a linked package rebuilds", async () => {
+    const root = await project({
+      "store/pkg/index.d.ts": "export interface Dep { x: number }\n",
+      "proj/main.d.ts": 'import { Dep } from "pkg";\nexport declare const d: Dep;\n',
+      "proj/node_modules/.keep": "",
+    });
+    const link = () => symlinkSync(join(root, "store/pkg"), join(root, "proj/node_modules/pkg"));
+    link();
+    const mainHas = (text: string) => async () => (await readFile(join(root, "watched/main.dart"), "utf8")).includes(text);
+    let stdout = "";
+    const child: ChildProcess = spawn(process.execPath, [cli, "-d", "proj/main.d.ts", "-o", "watched", "-w"], { cwd: root });
+    child.stdout!.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+    try {
+      await until(() => stdout.includes("Watching"), "the initial build");
+      await rm(join(root, "proj/node_modules/pkg"));
+      await until(mainHas("typedef Dep"), "main.dart without the package");
+      link();
+      await until(mainHas("show Dep"), "main.dart with the package again");
+
+      // The directory the links are in goes and comes back, as a reinstall does it.
+      await rm(join(root, "proj/node_modules"), { recursive: true });
+      await until(mainHas("typedef Dep"), "main.dart without node_modules");
+      await mkdir(join(root, "proj/node_modules"));
+      await new Promise((done) => setTimeout(done, 400));
+      link();
+      await until(mainHas("show Dep"), "main.dart after the reinstall");
+      await rm(join(root, "proj/node_modules/pkg"));
+      await until(mainHas("typedef Dep"), "main.dart without the package, after the reinstall");
+    } finally {
+      await stop(child);
+    }
+  }, 90_000);
+
+  // The same for a link no package lookup resolves, and for a plain folder, in a project opened as it is and through a
+  // link (`/tmp` on macOS is one). Every step ends at what a cold build writes.
+  test.skipIf(process.platform === "win32").each([
+    ["opened by its real path", "."],
+    ["opened through a link", "opened"],
+  ])("a linked folder and a plain one that leave, return or lead elsewhere rebuild, %s", async (_, opened) => {
+    const root = await project({
+      "store/one/index.d.ts": "export interface Dep { one: number }\n",
+      "store/two/index.d.ts": "export interface Dep { two: number }\n",
+      "proj/sub/deep/index.d.ts": "export interface Plain { x: number }\n",
+      "proj/main.d.ts": [
+        'import { Dep } from "./vendor/pkg";',
+        'import { Far } from "../far/pkg";',
+        'import { Plain } from "./sub/deep";',
+        "export declare const d: Dep;",
+        "export declare const f: Far;",
+        "export declare const p: Plain;\n",
+      ].join("\n"),
+      "store/far/index.d.ts": "export interface Far { far: number }\n",
+      "proj/vendor/.keep": "",
+      "far/.keep": "",
+    });
+    if (opened !== ".") symlinkSync(root, join(root, opened));
+    const link = (from: string, to: string) => symlinkSync(join(root, to), join(root, from));
+    link("proj/vendor/pkg", "store/one");
+    link("far/pkg", "store/far");
+    const args = (out: string) => ["-d", join(root, opened, "proj/main.d.ts"), "-o", join(root, out)];
+    const text = async (out: string) => {
+      const files = (await readdir(join(root, out), { recursive: true })).filter((file) => file.endsWith(".dart")).sort();
+      return (await Promise.all(files.map(async (file) => `${file}\n${await readFile(join(root, out, file), "utf8")}`))).join("\n");
+    };
+    let stdout = "";
+    const child: ChildProcess = spawn(process.execPath, [cli, ...args("watched"), "-w"], { cwd: root });
+    child.stdout!.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+    let count = 0;
+    const step = async (what: string, expected: string, change: () => Promise<unknown> | void) => {
+      await change();
+      const cold = `cold-${count++}`;
+      expect(run(root, ...args(cold)).status).toBe(0);
+      const wanted = await text(cold);
+      expect(wanted, what).toContain(expected);
+      await until(async () => (await text("watched").catch(() => "")) === wanted, what);
+    };
+    try {
+      await until(() => stdout.includes("Watching"), "the initial build");
+      await step("the link is removed", "typedef Dep", () => rm(join(root, "proj/vendor/pkg")));
+      await step("the link is back", "get one", () => link("proj/vendor/pkg", "store/one"));
+      await step("the link leads elsewhere", "get two", async () => {
+        await rm(join(root, "proj/vendor/pkg"));
+        link("proj/vendor/pkg", "store/two");
+      });
+      await step("a file behind the link is edited", "get three", () =>
+        writeFile(join(root, "store/two/index.d.ts"), "export interface Dep { three: number }\n"),
+      );
+      await step("a link outside the inputs is removed", "typedef Far", () => rm(join(root, "far/pkg")));
+      await step("and is back", "get far", () => link("far/pkg", "store/far"));
+      await step("the plain folder is moved away", "typedef Plain", () => rename(join(root, "proj/sub"), join(root, "away")));
+      await step("and back", "get x", () => rename(join(root, "away"), join(root, "proj/sub")));
+      await step("the plain folder is removed", "typedef Plain", () => rm(join(root, "proj/sub"), { recursive: true }));
+    } finally {
+      await stop(child);
+    }
+  }, 90_000);
+
+  // A package manager makes folders and removes them at once. Node 22 on Linux reports one that vanishes while it is
+  // being read as a watcher error, which ended the process.
+  test("folders that appear and vanish do not end the watch", async () => {
+    const root = await project({ "proj/main.d.ts": "export declare const a: number;\n", "proj/node_modules/.keep": "" });
+    let stdout = "";
+    const child: ChildProcess = spawn(process.execPath, [cli, "-d", "proj/main.d.ts", "-o", "watched", "-w"], { cwd: root });
+    child.stdout!.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+    try {
+      await until(() => stdout.includes("Watching"), "the initial build");
+      const churn = `
+        const { mkdirSync, rmSync, writeFileSync } = require("fs");
+        for (const end = Date.now() + 2500, i = { n: 0 }; Date.now() < end; i.n++) {
+          const folder = process.argv[1] + "/tmp_" + process.pid + "_" + (i.n % 7);
+          mkdirSync(folder + "/a/b/c", { recursive: true });
+          writeFileSync(folder + "/a/b/x.txt", "");
+          rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
+        }`;
+      await Promise.all(
+        [0, 1, 2].map(
+          () => new Promise((done) => spawn(process.execPath, ["-e", churn, join(root, "proj/node_modules")]).once("exit", done)),
+        ),
+      );
+      await writeFile(join(root, "proj/main.d.ts"), "export declare const edited: string;\n");
+      await until(
+        async () => (await readFile(join(root, "watched/main.dart"), "utf8")).includes("edited"),
+        "the edit after the churn",
+      );
+    } finally {
+      await stop(child);
     }
   }, 90_000);
 });

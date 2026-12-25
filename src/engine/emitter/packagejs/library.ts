@@ -1,4 +1,4 @@
-import { dirname, relative, basename, sep } from "path";
+import { dirname, relative, basename } from "../../../paths";
 import { DART_BUILT_IN_IDENTIFIERS, DART_RESERVED_WORDS } from "@engine/semantic/keywords";
 import {
   IMPORT_CLOSE,
@@ -99,7 +99,9 @@ export class LibraryPlan {
    * another import supplies it, which adds a prefixed import beside the whole one.
    */
   /**
-   * `strictPrefixes`: an import prefix also avoids built-in identifiers (which
+   * `strictPrefixes`: `"declared"` (the `package:js` backend, D-48 rule 7) avoids built-in identifiers and the
+   * names a declaration declares where the prefix is used, so a prefix that compiles keeps its name; `true`
+   * avoids built-in identifiers (which
    * Dart forbids as prefix names) and every identifier the library's code
    * uses (a member or parameter of that name would shadow it). Off for the
    * package:js backend, whose output stays byte-identical to v1's.
@@ -108,8 +110,39 @@ export class LibraryPlan {
     private readonly outputPath: string,
     private readonly coreNames: ReadonlySet<string> = CORE_NAMES,
     private readonly wholeImports: ReadonlySet<string> = new Set(),
-    private readonly strictPrefixes = false,
+    private readonly strictPrefixes: boolean | "declared" = false,
   ) {}
+
+  /**
+   * What each line, and each declaration, declares: a member or parameter named like an import prefix shadows
+   * it in that scope (D-48 rule 7). Read only by `"declared"` prefix naming.
+   */
+  private readonly shadowScopes: { tokens: { uri: number; name: string }[]; names: ReadonlySet<string> }[] = [];
+
+  /**
+   * Records the names one emitted declaration declares: `memberNames` for the whole declaration (a class
+   * body sees all its members) and, per line, every word on it (a parameter is seen only by its own signature).
+   */
+  noteDeclaration(lines: readonly string[], memberNames: ReadonlySet<string>): void {
+    const all: { uri: number; name: string }[] = [];
+    for (const line of lines) {
+      if (line.trimStart().startsWith("//")) continue;
+      const tokens = [...line.matchAll(tokenPattern())].map((match) => ({ uri: Number(match[1]), name: match[2] }));
+      if (tokens.length === 0) continue;
+      all.push(...tokens);
+      this.shadowScopes.push({ tokens, names: codeWords(line) });
+    }
+    if (all.length > 0 && memberNames.size > 0) this.shadowScopes.push({ tokens: all, names: memberNames });
+  }
+
+  /** Whether a scope that writes a prefixed name through `uri` also declares `name`. */
+  private shadowedAt(uri: number, name: string, prefixedNames: ReadonlySet<string>): boolean {
+    return this.shadowScopes.some(
+      (scope) =>
+        scope.names.has(name) &&
+        scope.tokens.some((token) => token.uri === uri && prefixedNames.has(`${uri}\u0000${token.name}`)),
+    );
+  }
 
   /** Records a top-level name this library declares. */
   declare(name: string): void {
@@ -130,6 +163,13 @@ export class LibraryPlan {
   publicDeclarations(): ReadonlySet<string> {
     return this.published;
   }
+
+  /** Names the library's exports have from TypeScript: nothing the backend makes up takes one (D-67). */
+  reserve(names: ReadonlySet<string>): void {
+    this.reserved = names;
+  }
+
+  private reserved: ReadonlySet<string> = new Set();
 
   isDeclared(name: string): boolean {
     return this.declared.has(name);
@@ -231,8 +271,10 @@ export class LibraryPlan {
       ...unprefixedImported,
       ...this.coreNames,
     ]);
-    if (this.strictPrefixes) {
+    if (this.strictPrefixes === true) {
       for (const word of codeWords(text)) takenPrefixes.add(word);
+      for (const word of DART_BUILT_IN_IDENTIFIERS) takenPrefixes.add(word);
+    } else if (this.strictPrefixes === "declared") {
       for (const word of DART_BUILT_IN_IDENTIFIERS) takenPrefixes.add(word);
     }
     for (const index of [...prefixed].sort((a, b) =>
@@ -240,7 +282,8 @@ export class LibraryPlan {
     )) {
       const base = prefixBase(this.uris[index]);
       let candidate = base;
-      for (let n = 2; takenPrefixes.has(candidate) || DART_RESERVED_WORDS.has(candidate); n++) {
+      const shadowed = (name: string) => this.strictPrefixes === "declared" && this.shadowedAt(index, name, prefixedNames);
+      for (let n = 2; takenPrefixes.has(candidate) || DART_RESERVED_WORDS.has(candidate) || shadowed(candidate); n++) {
         candidate = `${base}${n}`;
       }
       takenPrefixes.add(candidate);
@@ -287,6 +330,7 @@ export class LibraryPlan {
   private allocateSupportNames(requestedImportNames: Set<string>): string[] {
     const taken = (name: string) =>
       this.declared.has(name) ||
+      this.reserved.has(name) ||
       this.coreNames.has(name) ||
       requestedImportNames.has(name) ||
       DART_RESERVED_WORDS.has(name);
@@ -315,6 +359,12 @@ export class LibraryPlan {
         .sort((a, b) => this.supports[a].key.localeCompare(this.supports[b].key));
       if (members.length === 1 && free(members[0], base)) {
         claim(members[0], base);
+        continue;
+      }
+      if (members.length === 1 && this.reserved.has(base) && !this.declared.has(base)) {
+        let suffix = 2;
+        while (!free(members[0], `${base}_${suffix}`)) suffix++;
+        claim(members[0], `${base}_${suffix}`);
         continue;
       }
       for (const index of members) {
@@ -390,13 +440,14 @@ function decodeSegment(segment: string): string {
  * escape, and Dart resolves `a:b.dart` and `a\b.dart` as something else.
  */
 const URI_SEGMENT_SAFE = /[A-Za-z0-9\-._~!$&'()*+,;=@]/;
+const UTF8 = new TextEncoder();
 
 function encodeSegment(segment: string): string {
   let encoded = "";
   for (const char of segment) {
     if (URI_SEGMENT_SAFE.test(char)) encoded += char;
     else {
-      for (const byte of Buffer.from(char, "utf8")) {
+      for (const byte of UTF8.encode(char)) {
         encoded += `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
       }
     }
@@ -410,7 +461,7 @@ function encodeSegment(segment: string): string {
  * It is a URI, not yet a Dart string: directives write it through `dartString`.
  */
 export function siblingUri(fromOutput: string, toOutput: string): string {
-  const path = relative(dirname(fromOutput), toOutput).split(sep).join("/");
+  const path = relative(dirname(fromOutput), toOutput);
   return path.split("/").map(encodeSegment).join("/");
 }
 

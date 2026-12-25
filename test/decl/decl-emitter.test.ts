@@ -7,9 +7,10 @@ import { renderTestProject } from "../linker/test-project";
  * js_facade_gen parity lives in `test/conformance/`; these lock the
  * dartify-specific contracts the reference tool never had.
  */
-const dart = async (source: string, fileName = "/lib.d.ts") => {
-  const result = await Transpiler.transpileFromString(source, { fileName });
-  expect(result.errors).toEqual([]);
+const dart = async (source: string, fileName = "/lib.d.ts", diagnostics: readonly string[] = []) => {
+  const result = await Transpiler.transpileFromString(source, { fileName, target: "package:js" });
+  // Backend diagnostics are errors too (`I-02`): a case that expects some names their codes.
+  expect(result.errors.map((error) => error.code)).toEqual(diagnostics);
   return result.content;
 };
 
@@ -101,7 +102,7 @@ describe("S5 declarations", () => {
   });
 
   test("anonymous default exports are not bound to a fake name (P-15)", async () => {
-    const content = await dart("export default function (): void;");
+    const content = await dart("export default function (): void;", "/lib.d.ts", ["ANONYMOUS_DEFAULT_NOT_BOUND"]);
     expect(content).toContain("// Skipped: anonymous default-exported function");
     expect(content).not.toMatch(/@JS\("default"\)|@JS\(""\)/);
   });
@@ -121,7 +122,7 @@ describe("S5 declarations", () => {
 
   test("keyword file names produce legal library directives (E-33)", async () => {
     const content = await dart("declare const a: number;", "/class.d.ts");
-    expect(content).toContain("library dartify_class;");
+    expect(content).toContain("library dart_bindgen_class;");
   });
 });
 
@@ -191,19 +192,23 @@ describe("S5 multi-file libraries", () => {
   });
 
   test("libraries share one Promise type through the support library (E-40)", async () => {
-    const report = await renderTestProject({
-      "load.d.ts": "export declare function load(): Promise<string>;",
-      "save.d.ts": "export declare function save(pending: Promise<string>): void;",
-    });
+    const report = await renderTestProject(
+      {
+        "load.d.ts": "export declare function load(): Promise<string>;",
+        "save.d.ts": "export declare function save(pending: Promise<string>): void;",
+      },
+      // The support library's Promise is the package:js mechanism (E-40).
+      "package:js",
+    );
     const byName = (suffix: string) =>
       [...report.files.values()].find((file) => file.outputPath.endsWith(suffix))!;
-    const support = byName("dartify_support.dart");
+    const support = byName("dart_bindgen_support.dart");
     expect(support.content).toContain("abstract class Promise<T> {}");
     expect(support.content).toContain("extension PromiseToFuture<T> on Promise<T>");
     for (const name of ["load.dart", "save.dart"]) {
       const content = byName(name).content;
-      expect(content).toContain("import 'dartify_support.dart' show Promise;");
-      expect(content).toContain("export 'dartify_support.dart' show Promise, PromiseToFuture;");
+      expect(content).toContain("import 'dart_bindgen_support.dart' show Promise;");
+      expect(content).toContain("export 'dart_bindgen_support.dart' show Promise, PromiseToFuture;");
       expect(content).not.toContain("abstract class Promise");
     }
   });

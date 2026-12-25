@@ -1,6 +1,6 @@
-# CLAUDE.md: dartify
+# CLAUDE.md: dart_bindgen
 
-`dartify` (npm: `dart_bindgen`) — a TypeScript `.d.ts` → Dart JS-interop binding generator built on `ts-morph`.
+`dart_bindgen` — a TypeScript `.d.ts` → Dart JS-interop binding generator built on `ts-morph`.
 Solo-developer project. `1.0.0` ships a drop-in replacement for the archived `dart-lang/js_facade_gen`, targeting
 `package:js`; `1.1.x` adds `--target js_interop` (`dart:js_interop` + `package:web`). Written by an h3 maintainer to
 replace the archived tool h3 itself depends on.
@@ -15,14 +15,20 @@ one instead. `D-01`–`D-07` and `I-01`–`I-15` also exist as pre-D3 **finding*
 
 **Where things stand:** `1.0.0` (`package:js`, PR #2) and `1.1.0` / `1.1.1` (`--target js_interop`, PR #3) are merged
 on `main` and published on npm. S0–S6, HG-1–HG-8, the perf/profile pass, and release audit `03-release-62f9beb` + fix
-round are complete; next planned milestones are `L1` and `L2`. Status: `docs/roadmap.md`; register:
-`docs/hardening/findings.md`. Do not re-derive findings from scratch; a new defect gets a new ID in the register, not
-only a mention in chat.
+round are complete. In progress: `2.0.0`, not yet published. Its briefs are done (`API-1`–`API-3`: public API,
+generated-name rename, `js_interop` default, D-40, D-42, D-43; `PJS`: `package:js` output that compiles, D-44, D-48,
+D-49; `I-04`, `I-08`, `I-09`, `I-10`, `I-11`, `I-20`, `STR`, `WIN`, `WFX`, `OVL`, `EXP`); release audit 04
+and its closing audit 05 are fixed (`HG-9`–`HG-12`), and what is left is to publish it. Then `API-W` (`2.1.0` watch session API), `L1` and `L2`. Status:
+`docs/roadmap.md`; register: `docs/hardening/findings.md`. Do not re-derive findings from scratch; a new defect gets a
+new ID in the register, not only a mention in chat.
 
 ## Non-negotiables
 
-- Default output targets `package:js` (D-05); `--target js_interop` selects the `dart:js_interop` + `package:web` backend
-  over the same `LinkedProgram` (D-06, D-34, D-35). `package:js` output stays byte-identical to `1.0.0`.
+- Default output is `--target js_interop` (D-43); it selects the `dart:js_interop` + `package:web` backend
+  over the same `LinkedProgram` (D-06, D-34, D-35). `--target package:js` keeps the js_facade_gen shape of
+  code and compiles on all 26 real packages (D-44, D-48, D-49). Output that compiled at `1.1.1` stays byte-identical
+  to it once the D-42 names are mapped (D-48 rule 11); every file that differs is listed, with its rule, in
+  `test/api/parity-allowlist.json`. A change that alters such output needs a decision.
 - Release order (D-07, D-36): `1.0.0` ships `package:js` first; `--target js_interop` ships next as `1.1.0`.
 - Input is declaration files only — no function-body, statement or expression lowering (D-08).
 - Never degrade silently; degrade to a *named*, documented typedef, never bare `dynamic` (D-09, D-10).
@@ -41,7 +47,7 @@ D3: planner/implementer loop per `docs/process.md`. The implementer builds only 
 registers current in the same change as the code: the finding's row in `docs/hardening/findings.md` (and, for a pre-D3
 ID, `docs/hardening/stage-register/FINDINGS.md` plus its area file), `docs/roadmap.md`, `CHANGELOG.md`. When an entry
 under "Non-obvious things" stops being true, remove it — a stale warning is worse than none. Scratch files go in the
-session scratchpad, never in the repo. `refactor/orchestration` is the working branch; `main` is what ships (D-18).
+session scratchpad, never in the repo. `dev` is the working branch; `main` holds only released code and moves only through a release PR from `dev` (D-37).
 
 ## Commands
 
@@ -52,13 +58,15 @@ pnpm test                           # one-shot suite (test:run is the same)
 pnpm test:watch                     # watch mode
 pnpm test:ui                        # browser UI at localhost:51204/__vitest__/ (accepts CLI filters: `pnpm test:ui type`)
 pnpm test:update                    # accept snapshot changes (vitest run -u) — inspect Dart diffs first
-pnpm test:stress                    # opt-in full 1,729-file corpus, ~2 min (POSIX env syntax; see process.md for Windows)
+pnpm test:stress                    # opt-in full 1,805-file corpus in both targets, ~4 min (runs on Windows too, tools/tier.mjs)
 pnpm test:dart                      # dart analyze + dart2js + dart2wasm probes, both targets (needs Dart)
 pnpm test:dart:jsinterop            # dart:js_interop Dart gate alone (needs Dart)
 pnpm test:e2e                       # generated bindings run against real h3-js/three/leaflet, both targets (needs Dart)
 pnpm web-types                      # validate package:web registry against pub cache
 pnpm real-packages                  # generate/analyze/compile 26 real npm packages in both targets
 pnpm test:incremental               # watch-mode differential suite incl. three.js (~40 s)
+pnpm test:parity                    # files + CLI output equal the published dart_bindgen@1.1.1 (opt-in, ~2 min)
+pnpm test:browser                   # the library entry in headless Chrome equals Node (opt-in; needs Chrome)
 pnpm bench                          # watch rebuild latency, every build verified vs a cold one
 pnpm browser-types                  # check every platform-type registry entry against the installed Dart SDK (HD-10)
 pnpm test:s2                        # opt-in linker corpus gate
@@ -85,6 +93,10 @@ zero warnings; the only output is `dart:html`/`dart:svg` deprecation info.
 
 ## Non-obvious things that will bite you
 
+- **The public name is `dart_bindgen` (D-38), and from `2.0.0` generated Dart says it too (D-42)**: the support
+  library is `dart_bindgen_support.dart`, a file whose name is not a Dart identifier gets `library dart_bindgen_<name>`,
+  and the internal keys are `dart_bindgen-support` / `dart_bindgen:generated`. The `DARTIFY_*` test variables, code
+  comments, historical docs and the local checkout folder keep the old name. Generated identifiers must not change again without a decision: that changes `package:js` output (D-05) and breaks users' imports.
 - **`src/ir/visit.ts` is the live IR walker**; the obsolete transformer walker and `passes/**`/`transformers/**` are
   gone. `src/engine/semantic/shape.ts` provides metadata-free structural identity and same-file canonicalization.
 - **Semantic names do not overwrite source names** (D-11): `name` stays; `dartName`/`jsName`/`resolvedDartName` carry
@@ -101,7 +113,7 @@ zero warnings; the only output is `dart:html`/`dart:svg` deprecation info.
   that report artificially green; provide the packages or keep the explicit failures. Leaflet: 1,050/1,050.
 - **The type checker is available and cheap — use it before declaring something unrepresentable.** `T-14`: `typeof x`
   was written off from syntax and turned out 87% resolvable (`export const NearestFilter: 1003`); all 449 three.js
-  `typeof` nodes cost ~60 ms. The question is never "can Dart represent this" but "can dartify *find out* what it means".
+  `typeof` nodes cost ~60 ms. The question is never "can Dart represent this" but "can dart_bindgen *find out* what it means".
 - **A finding's wording is not its defect class.** `T-05` was fixed exactly as worded while `ParenthesizedType` and
   `readonly` had the same bug (`T-17`). Before closing a finding, enumerate every site of the class (process.md
   guardrail P6).
@@ -120,6 +132,10 @@ zero warnings; the only output is `dart:html`/`dart:svg` deprecation info.
   fixture elsewhere must be allow-listed or it silently never reaches CI (D-28).
 - **The conformance ledger and the analyzer baseline change only deliberately** (D-27): the conformance test fails
   both on a regression and when a non-parity case starts matching.
+- **A file's identity is its real path** (D-51): FQNs, link reports and watch keys use it, while output paths and
+  messages keep the spelling the user gave. On macOS `tmpdir()` (`/var/...`) and `/tmp` are symlinks, so a test that
+  builds files in a temp directory and asserts on FQNs must use `realpathSync(tmpdir())`, and a real-package run
+  through `/tmp` is the symlinked case (I-09).
 - **`browserTypes.ts` is SDK-validated** — whenever you touch it or bump the Dart SDK, run `pnpm browser-types` (D-22, HD-10, HD-29). Validate with
   `pnpm browser-types` (HD-10; also part of `pnpm test:dart`); the original generator could not be reconstructed, so
   an entry the validator rejects is removed with a finding (`PLN-013`).

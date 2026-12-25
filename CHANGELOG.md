@@ -2,6 +2,171 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.0.0] — 2026-12-25
+
+### Breaking
+
+- The default output is `dart:js_interop` (D-43). `dart_bindgen` without
+  `--target`, and `generate()` without `target`, now write `dart:js_interop`
+  and `package:web` bindings, which compile with dart2js and dart2wasm. Projects
+  that rely on js_facade_gen-style `package:js` output pass `--target package:js`
+  (or `target: "package:js"`): it keeps the shape 1.x produced by default.
+  Output that compiled with 1.x changes in three ways: the generated names
+  (D-42), members that used to be a bare `dynamic` (D-53), and libraries that
+  re-export a class, which now export its extension and statics too (D-62).
+  Output that did not compile now does (D-44).
+
+- `dart:js_interop` output names an overload that TypeScript tells apart by a
+  string literal after that literal (D-57): matter-js's
+  `Events.on(object, "collisionStart", callback)` is `on_collisionStart`, not
+  `on_14`. The literal becomes a lowerCamelCase Dart name; a union of literals
+  does not count, and a name that would be invalid or clash keeps its number.
+  Other overloads keep their numbered names. On the 26 tested packages this
+  renames 120 methods (84 of them in Leaflet). `package:js` output is
+  unchanged.
+
+### Added
+
+- `--root-is-default` (library API `rootIsDefault`): with `--js-root R`, says
+  the script build's global is the module's default export itself, so
+  `export default X` binds `R` instead of `R.default` (D-58). hls.js and konva
+  need it.
+- A diagnostic, `EXPORT_NOT_REACHABLE`, for an exported name that does not lead
+  to its declaration in the generated library. It should never appear; if it
+  does, please report it (D-67).
+- A typed library API with two entry points (D-40). `dart_bindgen` runs in Node
+  and in browsers: `generate()` over a file system you supply (in memory with
+  `createMemoryFileSystem`, or the disk), `linkPackage()` for other packages'
+  typings (emitted when your inputs use them, D-45), `getStandardLibrary()`
+  (TypeScript's lib files and version) and `formatReport()` (the text `-l` and
+  `-lv` print). `dart_bindgen/node` adds `createNodeFileSystem`,
+  `collectInputs` and `writeFiles`. Both entries are ESM only with TypeScript
+  declarations, and importing them has no side effects. See README "Use as a
+  library".
+
+### Fixed
+
+- `--target package:js` output compiles (D-44). Of 26 real npm packages, 9
+  compiled with `1.1.1` (1,617 analyzer errors in the rest); all 26 now pass
+  `dart analyze` with no errors and compile with dart2js. Where Dart's class
+  rules leave no other way, a supertype is left out or a type argument is
+  widened to its bound; each case has a comment in the output and a named
+  diagnostic (`HERITAGE_KIND_CONFLICT`, `HERITAGE_MEMBER_CONFLICT`,
+  `HERITAGE_CYCLE`, `BOUND_WIDENED` and others, D-48, D-49), and a member whose
+  Dart type differs from its TypeScript declaration says so in a doc comment.
+- A declaration written with an initializer instead of a type annotation keeps
+  its type (I-04, D-53). `readonly canBundle = true;` and `declare const
+  LIMIT = 10;` used to come out as a bare `dynamic` (`package:js`) or `JSAny?`
+  (`dart:js_interop`); they now get the type TypeScript gives them: `bool`,
+  `String`, `num`, or for an enum member its enum. This changes output for such
+  declarations, including three.js's `readonly isArcCurve = true`-style flags.
+- The resolution report (`-l`, and `resolution.unresolved` in the library API)
+  lists a reference only when TypeScript could not resolve it to a declaration
+  file (I-10). A relative `/// <reference types>` that resolves (phaser's
+  `./matter`) and a package whose typings are an ambient `declare module`
+  (maplibre-gl's `gl-matrix`) are no longer reported; `import("…")` types and
+  `import x = require("…")` are now checked too. Generated output is unchanged.
+- A library that re-exports a declaration exports everything written for it
+  (D-62): every overload under its real name, the type beside a value, and a
+  class's extension and statics. An explicit re-export wins over `export *`
+  under each of those names.
+- A library's exports match TypeScript's (D-65, D-66). The names made up for
+  overloads (`g_1`, `listen_click`) no longer hide an exported name; the overload
+  takes the next free one (`g_1_2`). A name that is not exported, or that two
+  `export *` disagree on, no longer hides one that is: pixi.js gets `System` and
+  `MaskMode` back. `export { fn, fn_1 }` keeps both, and `export default` and
+  `export =` of a namespace re-export its members.
+- A name your module exports always leads to that export (I-25, D-67). A private
+  type of the same name is left out when it is identical, and any other private
+  declaration is `Name$private`. A class beside a function or global variable of
+  its name keeps the name; the other is `JS$Name`. maplibre-gl's `Point2D` is the
+  exported one, its class is `Point` (was `Point_2`), and howler's global is
+  `JS$Howl` (was `Howl_2`).
+- `toString()` beside a member really named `JS$toString`, and a static
+  `toString` below an inherited one, compile in `dart:js_interop` output. The
+  halves of a class and an interface merge as in TypeScript when they write an
+  optional, nullable or read-only type differently.
+- In watch mode, a linked folder or a folder of imported files that is removed,
+  put back, moved or edited is noticed wherever it is, also when the project
+  itself is opened through a link.
+- `-w` no longer ends with an error on Linux with Node 22 when a folder is
+  removed while it is being read, as `pnpm install` does.
+- Watch output equals a cold build after an edit that changes a type taken from
+  another value, in the same file or through imports, and after a linked package
+  is removed, put back or points somewhere else (D-64), on Linux with Node 22 too.
+- Members written with `null`, `undefined`, a `bigint` or an optional value get
+  their type instead of a placeholder.
+- `package:js`: generic overrides, renamed members and class cycles compile at
+  any depth of a class hierarchy (D-63), a nullable or defaulted type argument
+  is checked against its bound, and a library that re-exports a declaration
+  under another name reports what it had to widen.
+- `package:js`: the overloads of an exported `_fn` are `JS$_fn_1`, `JS$_fn_2`.
+  They were `_fn_1`, `_fn_2`, which no other library could call.
+- An interface and a class of the same name are one Dart type with the members
+  of both, following TypeScript's merging rule (I-20, D-60). pixi.js's
+  `Container` and `Application` used to come out as two types each
+  (`Container`, `Container_2`), so `Graphics` had no `x`, `y` or `addChild`;
+  three.js's `Material` and chart.js's `Scale` had the same split.
+- Exports bind what the runtime has (D-59): chart.js's entry library exports
+  `Chart` and the 31 names its typings re-export explicitly, and
+  `Chart.Interaction` replaces a binding to `Chart._default` (I-17); konva's
+  and jQuery's entry libraries are written (I-18, I-19). Each was checked by
+  running Dart against the library's real browser build.
+- Windows: the CLI prints every path one way (I-13; the `-l` lines used `/`
+  while the rest of the output used `\`), and the project's own test suite,
+  Dart gate and real-package instrument run on Windows (I-12, I-14). On Windows
+  the Dart 3.13.5 analyzer can crash reading cached summaries of libraries with
+  URI-reserved file names; that is a Dart SDK bug (I-15), and generated output
+  is not affected.
+- In watch mode, a dependency deleted during the session (reached through any
+  reference form, including `/// <reference types>`) leaves the output instead
+  of staying behind as a stale library, and the resolution report matches a
+  cold build (I-11, D-16). This affected inputs under a symlinked folder, such
+  as macOS's temporary folder.
+- A declaration file reached through a symlink (a pnpm `node_modules`, `/tmp`
+  on macOS, a linked workspace package) is read once (I-09, D-51). Before, it
+  could be read twice, doubling every member of its interfaces (`setSize`
+  became `setSize_1` and `setSize_2`) and writing an extra library under
+  `private/...`. Each file now has one identity, its real path, and the
+  spelling you gave still names it in output paths and messages; output is the
+  same however the paths are spelled. A pnpm install of the 26 tested packages
+  compiles 26 of 26 in both outputs.
+- In `dart:js_interop` output, an extension type that inherits one member name
+  from two supertypes restates it for every Dart name, not only the first of
+  an overloaded method's `m_1`, `m_2` names; call signatures are included
+  (I-08, D-50). phaser read through a symlinked path had 72 such errors and now
+  compiles with dart2js and dart2wasm; maplibre-gl loses five restated members
+  it did not need.
+- In `package:js` output, a method that overrides a function-typed property of
+  the same name (`init(o?: string): void` against `init?: (o: string) => void`)
+  no longer takes the property's type as its return type (I-05).
+- The in-memory entry point dropped every diagnostic of the Dart backends, so a
+  declaration the emitter could not write appeared in the output as an
+  `// ERROR emitting` line while no error was reported (I-02). `generate()`
+  returns every diagnostic.
+
+### Changed
+
+- The package's `main` is the library, no longer the command line; the
+  `dart_bindgen` command is unchanged. The command line's one-shot mode now
+  runs on the public library API. Every generated file that differs from
+  `1.1.1` beyond the name change below is listed with its reason, and
+  `pnpm test:parity` checks the rest byte for byte.
+- Generated Dart says `dart_bindgen` instead of `dartify` (D-42): the shared
+  support library is `dart_bindgen_support.dart` (was `dartify_support.dart`),
+  with its `library` line and import prefix, and a file whose name is not a
+  Dart identifier gets `library dart_bindgen_<name>` (was `dartify_<name>`).
+  Regenerate into a clean folder, or delete
+  the old `dartify_support.dart` after regenerating.
+
+- The project's public name is `dart_bindgen` everywhere (D-38): the GitHub
+  repository is now `codewithsam110g/dart_bindgen` (old `dartify` URLs
+  redirect), and the docs and the CLI's messages say `dart_bindgen`. The npm
+  package and the command were already `dart_bindgen`; generated Dart follows
+  with the D-42 change above.
+- Branches (D-37): `dev` is the working branch; `main` holds only released
+  code and moves only through a release pull request.
+
 ## [1.1.1] — 2026-12-13
 
 ### Documentation
