@@ -9,7 +9,7 @@ import yargs from "yargs/yargs";
 import { hideBin } from "yargs/helpers";
 import path from "path";
 // The one-shot mode uses the two public entries only, like any outside user
-// (D-40); `-w` keeps its internal path (`cliWatch`) until the 1.3.0 session API.
+// (D-40); `-w` keeps its internal path (`cliWatch`) until the 2.1.0 session API.
 import { formatReport, generate } from "./api/index";
 import type { LogSink, ReportLine, ReportStage } from "./api/index";
 import {

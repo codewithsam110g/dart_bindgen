@@ -237,7 +237,12 @@ export interface GenerateOptions {
 }
 
 export interface GeneratedFile {
-  /** Path relative to the base path, with `/` separators, ending in `.dart`. */
+  /**
+   * Path relative to the base path, with `/` separators, ending in `.dart`;
+   * never absolute and never leading out. A dependency outside the base path
+   * loses its leading `..`; one on another Windows drive or UNC share sits under
+   * a folder named after it (`D/lib/dep.dart`).
+   */
   readonly path: string;
   /** The Dart source. */
   readonly content: string;

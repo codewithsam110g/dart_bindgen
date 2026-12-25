@@ -1,3 +1,4 @@
+import ts from "typescript";
 import { spawnSync } from "child_process";
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "fs";
 import { join, resolve } from "path";
@@ -61,11 +62,17 @@ describe("what npm packs", () => {
     expect(declarations.length).toBeGreaterThanOrEqual(3);
     for (const name of declarations) {
       const text = readFileSync(join(dist, name), "utf-8");
-      expect(text, name).not.toMatch(/from ["'](ts-morph|typescript|@ts-morph\/common)["']/);
+      for (const specifier of specifiersOf(text)) {
+        expect(specifier, name).not.toMatch(/^(ts-morph|typescript|@ts-morph\/common)$/);
+      }
       expect(text, name).not.toMatch(/\b(SourceFile|IRDecl\w*|IRType\w*|IRNode\w*)\b|\bts\.\w/);
     }
   });
 });
+
+/** Every module a file names: `from "x"`, `import "x"` and `import("x")`, as TypeScript's scanner reads them. */
+const specifiersOf = (text: string): string[] =>
+  ts.preProcessFile(text, true, true).importedFiles.map((imported) => imported.fileName);
 
 describe("what each entry loads", () => {
   /** Every module specifier the entry's built files import, following the relative ones. */
@@ -79,14 +86,25 @@ describe("what each entry loads", () => {
       if (seen.has(file)) continue;
       seen.add(file);
       const text = readFileSync(join(dist, file), "utf-8");
-      for (const [, specifier] of text.matchAll(/(?:^|\n)\s*(?:import|export)\b[^;]*?\bfrom\s*"([^"]+)"|(?:^|\n)\s*import\s*"([^"]+)"|import\("([^"]+)"\)/g)) {
-        const target = specifier ?? "";
+      for (const target of specifiersOf(text)) {
         if (target.startsWith("./")) queue.push(target.slice(2));
-        else if (target) external.add(target);
+        else external.add(target);
       }
     }
     return [...external].sort();
   };
+
+  // The two checks below only mean something if no form of import slips past them.
+  test.each([
+    ["an import from", 'import { readFile } from "node:fs";'],
+    ["a re-export from", 'export { readFile } from "node:fs";'],
+    ["a side-effect import", 'import "node:fs";'],
+    ["a side-effect import after other code", 'const a = 1;import "node:fs";'],
+    ["a dynamic import", 'const fs = await import("node:fs");'],
+    ["a type import in a declaration", 'export declare const x: import("node:fs").Stats;'],
+  ])("%s is seen", (_, line) => {
+    expect(specifiersOf(line)).toEqual(["node:fs"]);
+  });
 
   test("the library entry loads ts-morph and nothing else outside itself", () => {
     expect(importsOfEntry("index.js")).toEqual(["ts-morph"]);

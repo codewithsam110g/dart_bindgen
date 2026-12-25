@@ -60,8 +60,11 @@ describe("watch session", () => {
     );
     const edit = await session.build([foundation]);
     expect(edit.rebuilt).toContain(foundation.split("\\").join("/"));
-    // Only members changed, which importers cannot observe while generating.
-    expect(edit.rebuilt).not.toContain(files[1].split("\\").join("/"));
+    // Only members changed, which importers cannot observe by name. consumer.d.ts
+    // is redone because its `typeof` asks the checker, which reads members;
+    // augmentation.d.ts imports the same file without asking and is replayed.
+    expect(edit.rebuilt).toContain(files[1].split("\\").join("/"));
+    expect(edit.rebuilt).not.toContain(files[2].split("\\").join("/"));
     expect(edit.written.some((path) => path.endsWith("foundation.dart"))).toBe(true);
     const fresh = await new Transpiler({ files, outDir }).render();
     expect(contents(edit.files)).toEqual(contents(fresh.files));

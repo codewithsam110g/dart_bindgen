@@ -1,5 +1,5 @@
 import { ChildProcess, spawn, spawnSync } from "child_process";
-import { existsSync } from "fs";
+import { existsSync, symlinkSync } from "fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
@@ -463,6 +463,30 @@ describe("watch mode reports like a one-shot run", () => {
       await until(
         async () => (await readFile(join(root, "watched/types/a.dart"), "utf8")).includes("import 'c.dart' show C;"),
         "a.dart importing c.dart",
+      );
+    } finally {
+      child.kill("SIGTERM");
+      await new Promise((done) => child.once("exit", done));
+    }
+  }, 90_000);
+
+  // A link's removal is reported as the link alone, not as a `.ts` file (D-16). Windows needs a privilege to link.
+  test.skipIf(process.platform === "win32")("removing a linked package rebuilds", async () => {
+    const root = await project({
+      "store/pkg/index.d.ts": "export interface Dep { x: number }\n",
+      "proj/main.d.ts": 'import { Dep } from "pkg";\nexport declare const d: Dep;\n',
+      "proj/node_modules/.keep": "",
+    });
+    symlinkSync(join(root, "store/pkg"), join(root, "proj/node_modules/pkg"));
+    let stdout = "";
+    const child: ChildProcess = spawn(process.execPath, [cli, "-d", "proj/main.d.ts", "-o", "watched", "-w"], { cwd: root });
+    child.stdout!.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+    try {
+      await until(() => stdout.includes("Watching"), "the initial build");
+      await rm(join(root, "proj/node_modules/pkg"));
+      await until(
+        async () => (await readFile(join(root, "watched/main.dart"), "utf8")).includes("typedef Dep"),
+        "main.dart without the package",
       );
     } finally {
       child.kill("SIGTERM");

@@ -37,13 +37,6 @@ export function formatGenerationFailure(
   return formatFailure(failure, shown(cwd));
 }
 
-export function reportGenerationFailures(
-  failures: readonly GenerationFailure[],
-  cwd: string = process.cwd(),
-): void {
-  for (const failure of failures) console.error(formatGenerationFailure(failure, cwd));
-}
-
 export function reportRun(report: RunReport, options: ReportOptions): void {
   for (const { text, level } of summaryLines(report, {
     verbose: options.verbose,

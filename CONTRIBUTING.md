@@ -1,7 +1,7 @@
 # Contributing to dart_bindgen
 
 `dart_bindgen` is a TypeScript `.d.ts` to Dart JS-interop binding compiler
-(`package:js` by default, or `dart:js_interop` with `--target js_interop`).
+(`dart:js_interop` by default, or `package:js` with `--target package:js`).
 The live architecture is a three-phase pipeline: symbol generation, semantic
 linking, and emission. The obsolete five-pass implementation was deleted in S4.
 
@@ -65,6 +65,7 @@ changes status.
 Branches (D-37): open pull requests against `dev`, the working branch. `main`
 holds only released code and moves only through a release pull request.
 
-Release status (D-05, D-07, D-34–D-36): `1.0.0` (`package:js`) and `1.1.0` /
-`1.1.1` (`--target js_interop`) are shipped on `main` and npm while keeping
-default `package:js` output at `1.0.0` parity.
+Release status (D-07, D-36, D-43): `1.0.0` (`package:js`) and `1.1.0` /
+`1.1.1` (`--target js_interop`) are shipped on `main` and npm. `2.0.0`, on `dev`,
+makes `dart:js_interop` the default and adds the library API; `package:js` stays
+available with `--target package:js`.

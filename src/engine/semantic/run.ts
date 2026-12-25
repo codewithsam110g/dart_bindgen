@@ -5,7 +5,7 @@ import { Symbol, SymbolFacet } from "@/symbol";
 import { dependenciesOfFacets } from "@/symbol/dependencies";
 import { aliasOnlyNames, ModuleExportTable } from "@/symbol/exports";
 import { sourceFileOfFQN } from "@/symbol/fqn";
-import { SymbolTable, SymbolTableDraft } from "@/symbol/table";
+import { SymbolTableDraft } from "@/symbol/table";
 import { anonymousShapeKey } from "./shape";
 import { FileOrder, mergeGlobalDeclarations } from "./globals";
 import { mergeDeclarationGroups } from "./merge";
@@ -21,17 +21,6 @@ export interface SemanticPassResult {
   report: SemanticReport;
   aliasesMinted: number;
   aliasUseSites: number;
-}
-
-/** Runs every pre-link semantic rewrite against a detached table draft. */
-export function runSemanticPass(
-  symbolTable: SymbolTable,
-  fileOrder?: FileOrder,
-): SemanticPassResult {
-  return symbolTable.transaction((table) => {
-    const result = runSemanticPassOnDraft(table, new Map(), fileOrder);
-    return result;
-  });
 }
 
 /**

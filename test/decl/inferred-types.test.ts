@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import * as ts from "ts-morph";
 import { Transpiler } from "../../src/transpiler";
+import { createMemoryFileSystem, generate as generateApi } from "../../src/api/index";
 import { parseClass } from "../../src/engine/parser/class";
 import { TypeKind, UnsupportedReason } from "../../src/ir/type";
 
@@ -192,4 +193,72 @@ describe("the checker's type of an initializer, in the IR", () => {
     expect(type.unsupportedReason).toBe(UnsupportedReason.Inferred);
     expect(type.originalText).toBeDefined();
   });
+});
+/**
+ * `null`, `undefined`, `bigint` and the `undefined` of an optional member have
+ * written forms, so an inferred one gets the same binding (D-53), with
+ * `strictNullChecks` (where the checker adds the unions) and without.
+ */
+describe("an inferred type with a written form binds as the written one", () => {
+  // [inferred declaration, the same declaration annotated]
+  const pairs: [name: string, inferred: string, written: string][] = [
+    ["a widened bigint", "export declare let v = 1n;", "export declare let v: bigint;"],
+    ["a bigint property", "export declare class W { v = 1n; }", "export declare class W { v: bigint; }"],
+    ["null", "export declare const v = null;", "export declare const v: null;"],
+    ["undefined", "export declare const v = undefined;", "export declare const v: undefined;"],
+    ["an optional boolean property", "export declare class W { v? = true; }", "export declare class W { v?: boolean; }"],
+    ["an optional string property", 'export declare class W { v? = "a"; }', "export declare class W { v?: string; }"],
+    [
+      "an optional enum property",
+      "export enum K { A, B }\nexport declare class W { v? = K.A; }",
+      "export enum K { A, B }\nexport declare class W { v?: K; }",
+    ],
+    [
+      "a value that may be undefined",
+      "declare const s: string | undefined;\nexport declare const v = s;",
+      "declare const s: string | undefined;\nexport declare const v: string | undefined;",
+    ],
+    [
+      "a value that may be null",
+      "declare const n: number | null;\nexport declare const v = n;",
+      "declare const n: number | null;\nexport declare const v: number | null;",
+    ],
+    [
+      "a parameter that may be null",
+      "declare const b: boolean | null;\nexport declare function f(p = b): void;",
+      "declare const b: boolean | null;\nexport declare function f(p: boolean | null): void;",
+    ],
+  ];
+
+  const bindings = async (source: string, strict: boolean, target: "package:js" | "js_interop") => {
+    const result = await generateApi({
+      fileSystem: createMemoryFileSystem({
+        "/p/a.d.ts": source,
+        "/p/tsconfig.json": JSON.stringify({ compilerOptions: { strict } }),
+      }),
+      inputs: ["/p/a.d.ts"],
+      tsconfig: "/p/tsconfig.json",
+      target,
+    });
+    expect(result.ok).toBe(true);
+    return result.files[0].content;
+  };
+
+  // A parameter's `p = b` is optional where `p: T` is not; the types must still agree.
+  const types = (dart: string) => dart.replace(/\[([^\]]*)\]/g, "$1");
+
+  for (const [name, inferred, written] of pairs) {
+    test.each([
+      [true, "package:js"],
+      [true, "js_interop"],
+      [false, "package:js"],
+      [false, "js_interop"],
+    ] as const)(`${name} (strict: %s, %s)`, async (strict, target) => {
+      const dart = await bindings(inferred, strict, target);
+      expect(dart).not.toContain("Unrepresentable");
+      // Without strictNullChecks the checker itself widens a literal `null` or
+      // `undefined` and drops them from unions, so only the strict run is compared.
+      if (strict) expect(types(dart)).toBe(types(await bindings(written, strict, target)));
+    });
+  }
 });

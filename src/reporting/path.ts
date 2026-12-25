@@ -15,20 +15,25 @@ export function displayPath(file: string, cwd: string = process.cwd()): string {
 }
 
 /**
- * A log line's path tokens as the user reads them (I-13). The pipeline words
- * its `-l` lines over core paths — `/` separators everywhere, D-40 — while
- * every other line the CLI prints is native (`displayPath` above), so one
- * diagnostic appeared in two spellings on Windows. A token that starts with a
- * root (`/`, `C:/`, `//server/share/`) is shown natively; a relative spelling
- * the user gave (`def_files/x.d.ts`, `./matter`) is shown as given, which is
- * what 1.1.1 showed too. POSIX needs no conversion: its native paths are the
- * core's.
+ * A log line's paths as the user reads them (I-13). The pipeline words its `-l`
+ * lines over core paths — `/` separators everywhere, D-40 — while every other
+ * line the CLI prints is native (`displayPath` above), so one diagnostic
+ * appeared in two spellings on Windows. A rooted path (`/`, `C:/`,
+ * `//server/share/`) is shown natively; a relative spelling the user gave
+ * (`def_files/x.d.ts`, `./matter`) is shown as given, which is what 1.1.1
+ * showed too. POSIX needs no conversion: its native paths are the core's.
+ *
+ * A line does not mark where a path ends, and a path may hold spaces: a file is
+ * read up to its extension, anything else up to the next space.
  */
-export function nativePathsInLine(line: string): string {
-  if (process.platform !== "win32") return line;
-  const rooted = (token: string) => token.startsWith("/") || /^[A-Za-z]:\//.test(token);
-  return line
-    .split(" ")
-    .map((token) => (rooted(token) ? token.replace(/\//g, "\\") : token))
-    .join(" ");
+export function nativePathsInLine(line: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform !== "win32") return line;
+  const native = (path: string) => path.replace(/\//g, "\\");
+  // A root, then a name: `///` in a quoted directive is not a path.
+  const root = String.raw`(?:[A-Za-z]:\/|\/\/?(?=[^\/\s]))`;
+  const file = String.raw`.*?\.(?:[cm]?ts|dart|json)(?=$|[:,)\s])`;
+  return line.replace(
+    new RegExp(String.raw`(^|[\s(])(${root}(?:${file}|\S*))`, "g"),
+    (_, before: string, path: string) => before + native(path),
+  );
 }

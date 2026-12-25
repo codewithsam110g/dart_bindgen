@@ -49,7 +49,7 @@
     "test:s3": "node tools/tier.mjs DARTIFY_S3_CORPUS=1 test/decl/corpus.test.ts",
     "test:s4": "vitest run test/linker/symbol-table.test.ts test/linker/semantic.test.ts test/linker/reporting.test.ts test/decl/decl-emitter.test.ts",
     "test:s5:fixture": "vitest run test/decl/s5-emitter-fixture.test.ts",
-    "test:dart": "node tools/tier.mjs DARTIFY_DART=1 test/dart/dart-gate.test.ts test/dart/jsinterop-gate.test.ts",
+    "test:dart": "node tools/tier.mjs DARTIFY_DART=1 test/dart/dart-gate.test.ts test/dart/jsinterop-gate.test.ts test/dart/inferred-and-paths.test.ts",
     "test:dart:jsinterop": "node tools/tier.mjs DARTIFY_DART=1 test/dart/jsinterop-gate.test.ts",
     "test:e2e": "node tools/tier.mjs DARTIFY_E2E=1 test/e2e/e2e.test.ts",
     "test:incremental": "node tools/tier.mjs DARTIFY_INCREMENTAL=1 test/watch.test.ts test/watch-differential.test.ts",
@@ -102,7 +102,7 @@
     "tsup": "^8.5.0",
     "tsx": "^4.20.3",
     "typescript": "^5.8.3",
-    "vite": "7.3.7",
+    "vite": "7.3.8",
     "vite-tsconfig-paths": "^5.1.4",
     "vitest": "5.1.0"
   }

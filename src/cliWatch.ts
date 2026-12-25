@@ -1,6 +1,6 @@
 /**
  * The CLI's watch mode (`-w`): the one place the CLI reaches past the public
- * entries into the pipeline, until the build-session API of `1.3.0` replaces it.
+ * entries into the pipeline, until the build-session API of `2.1.0` replaces it.
  * One incremental `WatchSession`, rebuilt on every change under the inputs'
  * common directory. Native paths throughout: the session works on disk.
  */
@@ -62,8 +62,16 @@ export async function runWatch(files: string[], options: CliOptions): Promise<vo
   };
   const changedUnder = (directory: string) => (_: unknown, fileName: string | Buffer | null) => {
     // `.ts`, `.mts` and `.cts`: declaration inputs and the files they import.
-    if (!fileName || !/\.[cm]?ts$/.test(fileName.toString())) return;
-    pending.add(path.resolve(directory, fileName.toString()));
+    if (!fileName) return;
+    const changedPath = path.resolve(directory, fileName.toString());
+    // Or a package installed, linked or removed: reported as its directory or
+    // link alone.
+    if (
+      !/\.[cm]?ts$/.test(changedPath) &&
+      !/(^|[\\/])node_modules([\\/]|$)/.test(fileName.toString()) &&
+      !session.readsThrough(changedPath)
+    ) return;
+    pending.add(changedPath);
     clearTimeout(timer);
     timer = setTimeout(flush, 25);
   };
