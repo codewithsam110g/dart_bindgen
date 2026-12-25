@@ -95,7 +95,7 @@ export class ProgramIndex {
   private readonly targets = new Map<string, TypeTarget | null>();
   private readonly ownershipByFile = new Map<
     string,
-    { owned: Map<string, SymbolFacet>; aliases: Set<SymbolFacet> }
+    { owned: Map<string, SymbolFacet>; aliases: Map<SymbolFacet, string> }
   >();
   private filesIndex?: Map<string, (readonly Symbol[])[]>;
   private shapeList?: { fqn: string; facet: SymbolFacet }[];
@@ -122,6 +122,26 @@ export class ProgramIndex {
     return this.naming.exports;
   }
 
+  /** The name of what a backend writes beside a declaration, such as its extension (D-67). */
+  companionName(fqn: string | undefined, plain: string): string {
+    return fqn === undefined ? plain : (this.naming?.exports?.companionName(this.writtenFor(fqn), plain) ?? plain);
+  }
+
+  /** The name of a typedef the linker made up, which may have given way to an exported one (D-67). */
+  mintedName(file: string, allocated: string): string {
+    return this.naming?.exports?.mintedName(file, allocated) ?? allocated;
+  }
+
+  /** The declaration an FQN stands for in this output: a private type may be the public one of its name (D-67). */
+  private standsFor(fqn: string): string {
+    return this.naming?.exports?.standsFor(fqn) ?? fqn;
+  }
+
+  /** Whether another declaration stands for this type, so it is not written. */
+  isFolded(facet: SymbolFacet, fqn: string): boolean {
+    return this.naming?.exports?.isFolded(fqn, facet) ?? false;
+  }
+
   /** The emitted Dart type a resolved FQN names, if it emits one. */
   typeTarget(fqn: string): TypeTarget | undefined {
     if (this.targets.has(fqn)) return this.targets.get(fqn) ?? undefined;
@@ -137,6 +157,7 @@ export class ProgramIndex {
       for (const [fqn, group] of this.symbols) {
         for (const symbol of group) {
           for (const facet of symbol.facets) {
+            if (this.isFolded(facet, fqn)) continue;
             if (isShapeCandidate(facet, this.hasHostMapping)) this.shapeList.push({ fqn, facet });
           }
         }
@@ -150,7 +171,8 @@ export class ProgramIndex {
    * The emitted type facet for an FQN: class, interface, enum or alias. An
    * augmentation of a platform type declares no type of its own (HD-22).
    */
-  typeFacet(fqn: string): SymbolFacet | undefined {
+  typeFacet(written: string): SymbolFacet | undefined {
+    const fqn = this.standsFor(written);
     for (const symbol of this.symbols.get(fqn) ?? []) {
       const facet = symbol.facets.find(
         (candidate) =>
@@ -187,6 +209,12 @@ export class ProgramIndex {
     return this.ownership(sourceFileOfFQN(anonymousFQN)).owned.get(anonymousFQN);
   }
 
+  /** The FQN a declaration is written for: a literal's class belongs to the alias that names it. */
+  writtenFor(fqn: string): string {
+    const owner = this.aliasOwnerOf(fqn);
+    return (owner && this.ownership(owner.origin.filePath).aliases.get(owner)) ?? fqn;
+  }
+
   /** Whether an alias facet is replaced by the class it names. */
   isOwningAlias(facet: SymbolFacet): boolean {
     return this.ownership(facet.origin.filePath).aliases.has(facet);
@@ -197,10 +225,10 @@ export class ProgramIndex {
    * only be referenced from its own file, so counting that file's uses is
    * enough, and incremental renders never walk unaffected files.
    */
-  private ownership(file: string): { owned: Map<string, SymbolFacet>; aliases: Set<SymbolFacet> } {
+  private ownership(file: string): { owned: Map<string, SymbolFacet>; aliases: Map<SymbolFacet, string> } {
     let entry = this.ownershipByFile.get(file);
     if (entry) return entry;
-    entry = { owned: new Map(), aliases: new Set() };
+    entry = { owned: new Map(), aliases: new Map() };
     this.ownershipByFile.set(file, entry);
     const groups = this.groupsOfFile(file);
     const uses = new Map<string, number>();
@@ -228,7 +256,7 @@ export class ProgramIndex {
           if (anonymous?.synthetic !== "anonymousType") continue;
           if (anonymous.ir.kind !== IRDeclKind.Interface) continue;
           entry.owned.set(target, facet);
-          entry.aliases.add(facet);
+          entry.aliases.set(facet, symbol.fqn);
         }
       }
     }
@@ -248,7 +276,8 @@ export class ProgramIndex {
     return this.filesIndex.get(file) ?? [];
   }
 
-  private computeTarget(fqn: string): TypeTarget | undefined {
+  private computeTarget(written: string): TypeTarget | undefined {
+    const fqn = this.standsFor(written);
     const facet = this.typeFacet(fqn);
     if (!facet) return undefined;
     if (facet.ir.kind === IRDeclKind.Enum) {

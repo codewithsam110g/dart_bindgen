@@ -18,6 +18,7 @@ import { IRTypeAlias } from "@ir/typealias";
 import { IRVariable } from "@ir/variable";
 import { forEachIRTypeIn } from "@ir/visit";
 import {
+  companion,
   dartName,
   EmitDiagnostic,
   EmittedDeclaration,
@@ -400,7 +401,7 @@ function annotationFor(name: string, key: string, indent: string): string[] {
 /** A static that would collide with an instance member is a top-level `Owner_name`. */
 function staticBinding(member: IRBindingName, owner: Owner, name: string): { topLevel: boolean; name: string } {
   if (!owner.instanceNames.has(name) && !owner.used.has(name)) return { topLevel: false, name };
-  const binding = `${owner.dartName}_${resolveMemberName(member, owner.context)}`;
+  const binding = companion(owner.context, `${owner.dartName}_${resolveMemberName(member, owner.context)}`);
   owner.context.plan.declarePublic(binding);
   return { topLevel: true, name: binding };
 }
@@ -1795,7 +1796,7 @@ export function emitAugmentation(facet: SymbolFacet, context: JsEmitContext): Em
   const declaration = facet.ir as IRInterface | IRClass;
   const identity = declaration.hostAugmentation!;
   const mapped = jsMapping(identity);
-  const name = `${dartName(declaration)}Augment`;
+  const name = companion(context, `${dartName(declaration)}Augment`);
   const diagnostics: EmitDiagnostic[] = [];
   const label = mapped ? (mapped.library === GENERATED_LIBRARY ? `the generated ${mapped.name}` : `${mapped.name} from ${mapped.library}`) : "JSObject";
   const unsupported = (what: string) =>

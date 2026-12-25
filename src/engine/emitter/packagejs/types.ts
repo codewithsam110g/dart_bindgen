@@ -454,7 +454,8 @@ function emit(type: IRType, context: EmitContext): Emitted {
       if (type.aliasName) {
         // The typedef lives in the file that wrote the type; a use from another library imports it (D-48 rule 8).
         const home = type.aliasFile && type.aliasFile !== context.file ? context.index.outputPathOfFile.get(type.aliasFile) : undefined;
-        return { text: home ? context.plan.siblingName(home, type.aliasName) : type.aliasName, admitsNull: true };
+        const name = context.index.mintedName(type.aliasFile ?? context.file, type.aliasName);
+        return { text: home ? context.plan.siblingName(home, name) : name, admitsNull: true };
       }
       return fallback(
         context,

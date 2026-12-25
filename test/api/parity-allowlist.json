@@ -1,5 +1,5 @@
 {
-  "comment": "Files that differ from dart_bindgen@1.1.1, per target, with the decision that changed them (package:js: PJS-5, D-48; js_interop: I-08, D-50; OVL (RS-32), where a literal-keyed overload is named after its literal; I-04, where a declaration written with an initializer instead of a type annotation keeps the checker's type; EXP (I-16 to I-19), where defaults bind what the runtime has, an explicit re-export is not hidden by the stars it disagrees with, a barrel whose only export is a default is written, and `export =` of a global declaration resolves; and I-20, where an interface merged with a class of one name is one Dart type, the i20 set being new with that change). HG-10 (RC2-010 to RC2-012, RC2-015, RC2-016): the hg10 sets are new with that brief. HG-9 (RC2-001 to RC2-007, RC2-018, VFY-003): the hg9 set is new with that brief, and each of its files is a shape 1.1.1 got wrong. HG-12 (CL5-001 to CL5-004, CL5-006 to CL5-008): the hg12 set is new with that brief, each listed file a shape 1.1.1 got wrong. Read by test/api/parity.test.ts. Only output that did not compile with 1.1.1 may be listed for a PJS change (D-48 rule 11); an I-04 file is listed even where 1.1.1's output compiled, because D-48 rule 11 yields to D-10 there (I-04 brief, recorded by the planner at the merge). Every other file of every corpus, the conformance cases and the CLI lines equal 1.1.1's byte for byte.",
+  "comment": "Files that differ from dart_bindgen@1.1.1, per target, with the decision that changed them (package:js: PJS-5, D-48; js_interop: I-08, D-50; OVL (RS-32), where a literal-keyed overload is named after its literal; I-04, where a declaration written with an initializer instead of a type annotation keeps the checker's type; EXP (I-16 to I-19), where defaults bind what the runtime has, an explicit re-export is not hidden by the stars it disagrees with, a barrel whose only export is a default is written, and `export =` of a global declaration resolves; and I-20, where an interface merged with a class of one name is one Dart type, the i20 set being new with that change). HG-10 (RC2-010 to RC2-012, RC2-015, RC2-016): the hg10 sets are new with that brief. HG-9 (RC2-001 to RC2-007, RC2-018, VFY-003): the hg9 set is new with that brief, and each of its files is a shape 1.1.1 got wrong. HG-12 (CL5-001 to CL5-004, CL5-006 to CL5-008): the hg12 set is new with that brief, each listed file a shape 1.1.1 got wrong. I-25 (D-67): the i25 set is new with that brief; in the three and names sets a private or made-up name gives way to an exported one, or says that it is private. Read by test/api/parity.test.ts. Only output that did not compile with 1.1.1 may be listed for a PJS change (D-48 rule 11); an I-04 file is listed even where 1.1.1's output compiled, because D-48 rule 11 yields to D-10 there (I-04 brief, recorded by the planner at the merge). Every other file of every corpus, the conformance cases and the CLI lines equal 1.1.1's byte for byte.",
   "package:js": [
     {
       "set": "pjs",
@@ -335,6 +335,31 @@
       "set": "hg12",
       "path": "unrenamed.dart",
       "cause": "CL5-002 (HG-12, D-65): an unrenamed re-export keeps the names its library wrote; 1.1.1 bound fn_2 to the first overload"
+    },
+    {
+      "set": "three",
+      "path": "nodes/math/ConditionalNode.dart",
+      "cause": "I-25 (D-67): a private type 1.1.1 gave a number (SelectExtension_2) is SelectExtension$private"
+    },
+    {
+      "set": "three",
+      "path": "nodes/math/MathNode.dart",
+      "cause": "I-25 (D-67): the private MixExtension_2 and SmoothstepExtension_2 are MixExtension$private and SmoothstepExtension$private"
+    },
+    {
+      "set": "names",
+      "path": "heritage.dart",
+      "cause": "I-25 (D-67): the exported function Heir_foo has its name; the static written beside the class Heir is Heir_foo_2"
+    },
+    {
+      "set": "i25",
+      "path": "index.dart",
+      "cause": "I-25 (D-67): private declarations give the exported names up, and identical ones are not written"
+    },
+    {
+      "set": "i25",
+      "path": "point.dart",
+      "cause": "I-25 (D-67): a class beside a function has the name, the function is JS$Point"
     }
   ],
   "js_interop": [
@@ -602,6 +627,31 @@
       "set": "hg12",
       "path": "unrenamed.dart",
       "cause": "CL5-002 (HG-12, D-65): an unrenamed re-export keeps the names its library wrote; 1.1.1 bound fn_2 to the first overload"
+    },
+    {
+      "set": "three",
+      "path": "nodes/math/ConditionalNode.dart",
+      "cause": "I-25 (D-67): a private type 1.1.1 gave a number (SelectExtension_2) is SelectExtension$private"
+    },
+    {
+      "set": "three",
+      "path": "nodes/math/MathNode.dart",
+      "cause": "I-25 (D-67): the private MixExtension_2 and SmoothstepExtension_2 are MixExtension$private and SmoothstepExtension$private"
+    },
+    {
+      "set": "names",
+      "path": "heritage.dart",
+      "cause": "I-25 (D-67): the exported function Heir_foo has its name; the static written beside the class Heir is Heir_foo_2"
+    },
+    {
+      "set": "i25",
+      "path": "index.dart",
+      "cause": "I-25 (D-67): private declarations give the exported names up, and identical ones are not written"
+    },
+    {
+      "set": "i25",
+      "path": "point.dart",
+      "cause": "I-25 (D-67): a class beside a function has the name, the function is JS$Point"
     }
   ]
 }

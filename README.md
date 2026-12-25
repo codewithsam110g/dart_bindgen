@@ -91,7 +91,7 @@ Measured on Dart SDK 3.13 (`package:js` 0.6.7 and `package:web` 1.1.2):
 | three.js (`Three.Core.d.ts`, 420 libraries) | 0 errors, 0 warnings in both targets (was 8,342 errors) |
 | `js_facade_gen` reference cases (90) | 64 parity, 19 deliberately improved, 2 differ, 5 out of scope, all analyzer-clean |
 | End-to-end runtime suite (`h3-js`, `three`, `leaflet`) | Generated Dart programs match the real JavaScript libraries at runtime in both targets |
-| 1,802-file stress corpus, both targets | No throws, no returned errors, no emission-error markers |
+| 1,805-file stress corpus, both targets | No throws, no returned errors, no emission-error markers |
 
 On `package:js`, the only analyzer output on the gated corpora is the expected
 `dart:html` deprecation info. On `dart:js_interop`, analyzer output is empty.
@@ -494,6 +494,23 @@ an inherited or restated member) falls back to the numbered name; a subclass
 redeclaring the group gets the same names. `package:js` output keeps the
 numbered names for all of these.
 
+**Exported names come first.** A name your module exports in TypeScript leads to
+that export in the Dart library, in both outputs. Dart has no unexported
+top-level names, so where something else has the name too, it gives way:
+
+- a private interface or type alias that is identical to the exported one is not
+  written; signatures use the exported type;
+- any other private declaration is `Name$private`, with a comment that says
+  which file it is private to. You meet one only where a signature needs it;
+- a namespace's member is qualified (`Inner_Shape`), and a helper type or an
+  overload takes the next free number (`StringOrNum_2`);
+- a class and a function or variable of one name are `Point` and `JS$Point`
+  (`JS$Point_1` and so on for overloads).
+
+Without a clash every name stays as written. After each run the finished
+libraries are checked, and an exported name that does not lead to its
+declaration is reported as `EXPORT_NOT_REACHABLE`.
+
 What `dart:js_interop` rules out is never silent: a member named like an
 `Object` member (`toString`) binds as `JS$toString` (matching HD-28) and keeps
 its key; an exported name with a leading underscore (`_helper`) is public as
@@ -557,6 +574,11 @@ understand.
   corpora; an edit to a file most of three.js imports (`Vector3.d.ts`) takes
   about 0.35 s, against about 0.95 s for a cold build (default output,
   `pnpm bench`, measured for `2.0.0`, HD-09).
+- **Memory.** A cold build of all of three.js peaks at about 460 MB and works
+  with a 256 MB heap. `-w` on three.js holds about 220 MB of live data however
+  long it runs, but on a machine with much memory Node cleans up late and the
+  process can reach 1.2 GB. `NODE_OPTIONS=--max-old-space-size=384` keeps it at
+  about 550 MB; rebuilds then use about a third more CPU.
 
 ### Coming from js_facade_gen
 
@@ -870,7 +892,7 @@ pnpm bench                # watch rebuild latency per corpus, each build verifie
 pnpm browser-types        # platform-type registry checked against the installed Dart SDK
 pnpm web-types            # js_interop's package:web registry checked against package:web
 pnpm real-packages        # both outputs on real npm packages (docs/v2-real-packages.md)
-pnpm test:stress          # the full 1,802-file corpus in both targets (opt-in, ~4 min)
+pnpm test:stress          # the full 1,805-file corpus in both targets (opt-in, ~4 min)
 pnpm exec tsc --noEmit
 pnpm build
 ```

@@ -750,7 +750,13 @@ function diagnoseUnsupportedGroups(
     const typeValuePair =
       facets.some((facet) => facet.namespace === "type") &&
       facets.some((facet) => facet.namespace === "value");
-    if (allFunctions || typeValuePair) continue;
+    // One class with its function, or with a global `var`: each has a name of its own (D-67).
+    const besideClass = kinds.filter((kind) => kind !== IRDeclKind.Class);
+    const classValuePair =
+      besideClass.length === kinds.length - 1 &&
+      (besideClass.every((kind) => kind === IRDeclKind.Function) ||
+        (besideClass.length === 1 && besideClass[0] === IRDeclKind.Variable));
+    if (allFunctions || typeValuePair || classValuePair) continue;
     report.diagnostics.push({
       code: "UNSUPPORTED_DECLARATION_GROUP",
       ownerFQN: fqn,

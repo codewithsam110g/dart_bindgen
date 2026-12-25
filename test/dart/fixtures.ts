@@ -135,6 +135,8 @@ export const FIXTURE_SETS: Record<string, string[]> = {
   hg12: ["a", "b", "over-star", "two-stars", "unrenamed", "alias", "ns", "ns-default", "ns-equals", "object-names", "merge", "heritage"].map(
     (name) => `def_files/synthetic/hg12/${name}.d.ts`,
   ),
+  // I-25 (D-67): private declarations of exported names; see def_files/synthetic/i25/README.md.
+  i25: ["index", "shapes", "point"].map((name) => `def_files/synthetic/i25/${name}.d.ts`),
 };
 
 /**

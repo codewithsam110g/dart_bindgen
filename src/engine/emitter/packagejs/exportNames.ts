@@ -1,11 +1,12 @@
-import { Symbol, SymbolFacet } from "@/symbol";
+import { isGloballyVisible, Symbol, SymbolFacet } from "@/symbol";
 import { sourceFileOfFQN } from "@/symbol/fqn";
 import { localPathOf, ModuleExportNames } from "@/symbol/exports";
 import { IRClass } from "@ir/class";
 import { IRDeclKind } from "@ir/declaration";
 import { IRInterface } from "@ir/interface";
 import { legalDartName } from "@engine/semantic/keywords";
-import { generatedCompanionNames } from "@engine/semantic/names";
+import { identicalDeclarations } from "@engine/semantic/identity";
+import { dartScopeSegments, generatedCompanionNames, isClassBesideValue } from "@engine/semantic/names";
 import { LinkedProgram } from "@engine/phase/linkerPhase";
 
 interface Exposure {
@@ -14,8 +15,21 @@ interface Exposure {
   libraries: Set<string>;
 }
 
+/** What `ExportNames` decided about one name, for the cache key of a watch session (D-16). */
+type Decision = [fqn: string, namespace: string, name: string];
+
+/** The name a private declaration does not have, and whether an export has it. */
+interface GaveWay {
+  name: string;
+  isExported: boolean;
+}
+
+/** What a private declaration's name ends with where a public one has the name (D-67). */
+const PRIVATE = "$private";
+
 /**
- * Who exports what, for the names a backend makes up (D-65).
+ * Who exports what, for the names a backend makes up (D-65) and the ones a
+ * library's own declarations take from an export (D-67).
  *
  * TypeScript has one name where Dart needs several: the overloads of `g` are
  * `g_1`, `g_2`, or `g_click` after a literal, and those of `export { f as g }`
@@ -30,6 +44,16 @@ export class ExportNames {
   private readonly everything = new Map<string, Set<string>>();
   private readonly aliases = new Map<string, ReadonlyMap<SymbolFacet, string>>();
   private exposed?: Map<string, Exposure>;
+  private readonly claims = new Map<string, ReadonlyMap<string, readonly SymbolFacet[]>>();
+  /** What `settle` made of a declaration's name, where that is not the name it had. */
+  private settled = new Map<SymbolFacet, string>();
+  private madeUp: ReadonlyMap<string, ReadonlySet<string>> = new Map();
+  /** A private type that is the public one of its name (D-67): the declaration that stands for it, by FQN. */
+  private folded = new Map<string, string>();
+  /** The public name each `$private` declaration gave way to. */
+  private readonly gaveWay = new Map<SymbolFacet, GaveWay>();
+  private readonly companions = new Map<string, string>();
+  private readonly decisions: Decision[] = [];
 
   constructor(
     private readonly program: LinkedProgram,
@@ -112,53 +136,309 @@ export class ExportNames {
       this.aliases.set(key, names);
     }
     own.filter((fqn) => !exposures.has(fqn)).forEach(nameOwn);
-    for (const [facet, name] of this.yielding(madeUp)) settled.set(facet, name);
+    this.settled = settled;
+    this.madeUp = madeUp;
+    this.yieldToPublic();
     return settled;
   }
 
+  /** The name a declaration has now. */
+  private nameNow(facet: SymbolFacet): string {
+    return this.settled.get(facet) ?? this.dartNameOf(facet);
+  }
+
   /**
-   * New names for values a library does not export under their own name (at
-   * all, or only as `default` or in a namespace) where it exports another
-   * declaration under that name, from a star or a list. Dart has no unexported
-   * top-level name, and one the library declares hides any other, so the
-   * declaration gives way. A type keeps its name: signatures users read are
-   * written with it.
+   * The Dart names TypeScript's exports have in a library, each with the
+   * declarations it stands for (D-67): declared here, listed, or from a star.
+   * Overloads are left out, whose names are made up, and so is a namespace's
+   * member, except where `export =` makes it an export of its own.
    */
-  private yielding(madeUp: ReadonlyMap<string, ReadonlySet<string>>): Map<SymbolFacet, string> {
-    const renamed = new Map<SymbolFacet, string>();
-    for (const file of this.files) {
-      const table = this.namesOf(file).names;
-      const hidden = this.declarationsOf(file).filter(
-        ([fqn, symbol]) =>
-          !symbol.minted &&
-          overloadsOf(symbol).length < 2 &&
-          symbol.facets.some((facet) => facet.namespace !== "type") &&
-          // An augmentation declares no name.
-          !symbol.facets.some((facet) => (facet.ir as IRInterface | IRClass).hostAugmentation) &&
-          (isScoped(symbol) || !table.get(this.ownNameOf(fqn, symbol.facets[0]))?.includes(fqn)),
-      );
-      if (table.size === 0 || hidden.length === 0) continue;
-      const exported = new Set<string>();
-      for (const [name, fqns] of table) {
-        for (const fqn of fqns) {
-          const symbol = this.program.symbols.get(fqn)?.[0];
-          if (!symbol || name === "default" || isScoped(symbol) || overloadsOf(symbol).length > 1) continue;
-          for (const facet of symbol.facets) if (facet.emit) exported.add(publicBase(symbol, facet, name));
-        }
-      }
-      const taken = new Set([...this.allNames(file), ...(madeUp.get(file) ?? [])]);
-      for (const [, symbol] of hidden) {
+  private claimsOf(file: string): ReadonlyMap<string, readonly SymbolFacet[]> {
+    const cached = this.claims.get(file);
+    if (cached) return cached;
+    const claims = new Map<string, SymbolFacet[]>();
+    this.claims.set(file, claims);
+    const assigned = this.assignedIn(file);
+    const add = (name: string, facet: SymbolFacet) => {
+      const list = claims.get(name) ?? [];
+      if (!list.includes(facet)) claims.set(name, [...list, facet]);
+    };
+    for (const [name, fqns] of this.namesOf(file).names) {
+      if (name === "default") continue;
+      for (const fqn of fqns) {
+        const symbol = this.program.symbols.get(fqn)?.[0];
+        if (!symbol) continue;
+        // Of a namespace, only what `export =` exposes by its own name, and not where the assigned one has the name too.
+        const isExposed =
+          assigned.isWhole && !assigned.names.has(name) && symbol.facets[0].ir.name === name && localPathOf(symbol.facets[0])?.length === assigned.depth;
+        if (isScoped(symbol) && !isExposed) continue;
         for (const facet of symbol.facets) {
-          const name = this.dartNameOf(facet);
-          if (!facet.emit || !exported.has(name)) continue;
-          let suffix = 2;
-          while (taken.has(`${name}_${suffix}`)) suffix++;
-          taken.add(`${name}_${suffix}`);
-          renamed.set(facet, `${name}_${suffix}`);
+          if (facet.emit && !isMadeUp(symbol, facet) && !augmentsHost(facet)) add(publicBase(symbol, facet, name), facet);
         }
       }
     }
-    return renamed;
+    // A file of ambient modules is one library: the first of them to export a name has it, or the one that has it now.
+    // A global declaration is as public as they are, and is not written in a module.
+    const globals = new Set(
+      this.namesOf(file).ambient.length === 0
+        ? []
+        : this.declarationsOf(file).flatMap(([, symbol]) =>
+            symbol.facets.filter((facet) => facet.emit && !symbol.minted && !facet.synthetic && isGloballyVisible(facet)).map((facet) => this.dartNameOf(facet)),
+          ),
+    );
+    for (const table of this.namesOf(file).ambient) {
+      for (const [name, fqns] of table) {
+        if (name === "default") continue;
+        for (const facet of fqns.flatMap((fqn) => this.ownFacets(fqn))) {
+          const base = publicBase(facet.symbol, facet.facet, name);
+          if (globals.has(base)) continue;
+          const holder = claims.get(base);
+          if (!holder) claims.set(base, [facet.facet]);
+          else if (this.nameNow(facet.facet) === base && holder.every((each) => this.nameNow(each) !== base)) claims.set(base, [facet.facet]);
+        }
+      }
+    }
+    return claims;
+  }
+
+  /** The declarations an ambient module's own name stands for: not a namespace's members, nor overloads. */
+  private ownFacets(fqn: string): { symbol: Symbol; facet: SymbolFacet }[] {
+    const symbol = this.program.symbols.get(fqn)?.[0];
+    if (!symbol || localPathOf(symbol.facets[0])?.length !== 1) return [];
+    return symbol.facets
+      .filter((facet) => facet.emit && !isMadeUp(symbol, facet) && !augmentsHost(facet))
+      .map((facet) => ({ symbol, facet }));
+  }
+
+  /**
+   * What `export = X` and `export default X` name in a file, and the names those have. With `export = X`, a member
+   * of `X` that its module exports has a path of `depth` segments.
+   */
+  private assignedIn(file: string): { fqns: ReadonlySet<string>; names: ReadonlySet<string>; isWhole: boolean; depth: number } {
+    const records = (this.program.moduleExports.byFile.get(file) ?? []).flatMap((record) => (record.kind === "assignment" ? [record] : []));
+    const whole = records.find((record) => !record.isDefault);
+    const fqns = new Set(records.flatMap((record) => record.targets));
+    const heads = [...fqns].map((fqn) => this.program.symbols.get(fqn)?.[0]).filter((symbol) => symbol && !isScoped(symbol));
+    return {
+      fqns,
+      names: new Set(heads.map((symbol) => symbol!.facets[0].ir.name)),
+      isWhole: whole !== undefined,
+      depth: (whole?.expression.split(".").length ?? 0) + 1,
+    };
+  }
+
+  /** Every Dart name a library's exports have, for what the backend names while it writes. */
+  publicNamesOf(file: string): ReadonlySet<string> {
+    return new Set(this.claimsOf(file).keys());
+  }
+
+  /**
+   * Gives every name a library exports to the declaration TypeScript exports
+   * under it (D-67). Dart has no unexported top-level name, and one a library
+   * declares hides any other, so whatever else the library writes gives way:
+   * a private type that is the public one is not written, any other private
+   * declaration is `Name$private`, a namespace's member is qualified, and what
+   * has no name in TypeScript takes a number.
+   */
+  private yieldToPublic(): void {
+    // Which private types are the public ones, over the whole program: they may use each other.
+    const pairs = new Map<string, string>();
+    const files = [...this.files].filter((file) => this.claimsOf(file).size > 0);
+    const libraries = new Set(this.files);
+    for (const file of files) {
+      const { names } = this.namesOf(file);
+      const exported = new Set([...names.values()].flat());
+      for (const [fqn, symbol] of this.declarationsOf(file)) {
+        const type = symbol.facets.find((facet) => facet.emit && facet.namespace === "type" && !facet.synthetic);
+        if (!type || symbol.minted || isScoped(symbol) || augmentsHost(type) || exported.has(fqn)) continue;
+        for (const target of names.get(type.ir.name) ?? []) {
+          const facet = this.program.symbols.get(target)?.[0]?.facets.find((each) => each.emit && each.namespace === "type");
+          if (facet && !augmentsHost(facet) && libraries.has(sourceFileOfFQN(target))) pairs.set(fqn, target);
+        }
+      }
+    }
+    if (pairs.size > 0) this.folded = identicalDeclarations(this.program.symbols, pairs);
+    for (const [from, to] of this.folded) this.decisions.push([from, "=", to]);
+    for (const file of files) this.yieldIn(file);
+    this.decisions.sort((a, b) => (a.join("\u0000") < b.join("\u0000") ? -1 : 1));
+  }
+
+  private yieldIn(file: string): void {
+    const claims = this.claimsOf(file);
+    const exported = new Set([...this.namesOf(file).names.values()].flat());
+    const assigned = this.assignedIn(file);
+    const declared = this.declarationsOf(file)
+      .flatMap(([fqn, symbol]) => symbol.facets.map((facet) => ({ fqn, symbol, facet })))
+      // An augmentation declares no name.
+      .filter(({ facet }) => facet.emit && !augmentsHost(facet))
+      .sort(
+        (a, b) =>
+          a.facet.origin.sourceOrder - b.facet.origin.sourceOrder ||
+          compare(a.fqn, b.fqn) ||
+          compare(this.dartNameOf(a.facet), this.dartNameOf(b.facet)),
+      );
+    const rename = (fqn: string, facet: SymbolFacet, name: string) => {
+      this.settled.set(facet, name);
+      this.decisions.push([fqn, facet.namespace, name]);
+    };
+    const holds = (facet: SymbolFacet) => claims.get(this.nameNow(facet))?.includes(facet) ?? false;
+
+    // An exported declaration that lost its name inside the file gets it back.
+    const held = new Set(declared.filter(({ facet }) => holds(facet)).map(({ facet }) => this.nameNow(facet)));
+    for (const { fqn, symbol, facet } of declared) {
+      const name = publicBase(symbol, facet, this.ownNameOf(fqn, facet));
+      if (holds(facet) || held.has(name) || !claims.get(name)?.includes(facet)) continue;
+      held.add(name);
+      rename(fqn, facet, name);
+    }
+
+    /** What an exported declaration may write beside itself (`PointExtension`). */
+    const reserved = new Set(
+      declared.filter(({ facet }) => holds(facet)).flatMap(({ facet }) => generatedCompanionNames(facet, this.nameNow(facet))),
+    );
+    const taken = new Set([...claims.keys(), ...reserved, ...(this.madeUp.get(file) ?? [])]);
+    for (const { facet } of declared) {
+      taken.add(this.nameNow(facet));
+      for (const companion of generatedCompanionNames(facet, this.nameNow(facet))) taken.add(companion);
+    }
+    const isFree = (facet: SymbolFacet, name: string) =>
+      !taken.has(name) && generatedCompanionNames(facet, name).every((companion) => !taken.has(companion));
+    for (const { fqn, symbol, facet } of declared) {
+      if (holds(facet) || this.isFolded(fqn, facet) || isMadeUp(symbol, facet)) continue;
+      const now = this.nameNow(facet);
+      const isPrivate = !symbol.minted && !facet.synthetic && !isScoped(symbol) && !exported.has(fqn) && !assigned.fqns.has(fqn);
+      const plain = isPrivate ? publicBase(symbol, facet, this.ownNameOf(fqn, facet)) : now;
+      // A private one may have a number already, which tells a reader nothing: from a public declaration of its
+      // file, or because its name was kept for something written beside another declaration.
+      const isKept = now !== plain && !claims.has(plain) && !declared.some((each) => this.nameNow(each.facet) === plain);
+      if (!claims.has(now) && !(now !== plain && claims.has(plain)) && !isKept) continue;
+      const base = isPrivate ? `${plain}${PRIVATE}` : now;
+      const candidates = isPrivate ? [base] : symbol.minted || facet.synthetic ? [] : qualifiedNames(facet, now);
+      let name = candidates.find((candidate) => isFree(facet, candidate));
+      for (let suffix = 2; name === undefined; suffix++) {
+        if (isFree(facet, `${base}_${suffix}`)) name = `${base}_${suffix}`;
+      }
+      taken.add(name);
+      for (const companion of generatedCompanionNames(facet, name)) taken.add(companion);
+      rename(fqn, facet, name);
+      if (isPrivate) this.gaveWay.set(facet, { name: this.ownNameOf(fqn, facet), isExported: !isKept });
+    }
+  }
+
+  /** Whether a declaration's type is not written, because a public one stands for it. */
+  isFolded(fqn: string, facet: SymbolFacet): boolean {
+    return facet.namespace === "type" && this.folded.has(fqn);
+  }
+
+  /** The declaration that stands for a type in the output: itself, unless it is folded. */
+  standsFor(fqn: string): string {
+    return this.folded.get(fqn) ?? fqn;
+  }
+
+  private readonly mintedNames = new Map<string, ReadonlyMap<string, string>>();
+
+  /** The name of a typedef the linker made up in a file, by the one it was allocated. */
+  mintedName(file: string, allocated: string): string {
+    let names = this.mintedNames.get(file);
+    if (!names) {
+      names = new Map(
+        this.declarationsOf(file).flatMap(([, symbol]) =>
+          symbol.minted ? symbol.facets.map((facet): [string, string] => [this.dartNameOf(facet), this.nameNow(facet)]) : [],
+        ),
+      );
+      this.mintedNames.set(file, names);
+    }
+    return names.get(allocated) ?? allocated;
+  }
+
+  /** The public name a private declaration gave way to, for its doc comment. */
+  gaveWayTo(facet: SymbolFacet): GaveWay | undefined {
+    return this.gaveWay.get(facet);
+  }
+
+  /**
+   * The name of something the backend writes beside a declaration (its
+   * extension, a top-level static): `plain`, unless that is a name one of the
+   * libraries that export the declaration has from TypeScript; then the next
+   * free number.
+   */
+  companionName(fqn: string, plain: string): string {
+    const key = exposureKey(fqn, plain);
+    const cached = this.companions.get(key);
+    if (cached !== undefined) return cached;
+    const libraries = this.librariesOf(fqn);
+    let name = plain;
+    if (libraries.some((file) => this.claimsOf(file).has(plain))) {
+      const own = this.declarationsOf(sourceFileOfFQN(fqn)).flatMap(([, symbol]) =>
+        symbol.facets.filter((facet) => facet.emit).map((facet) => this.nameNow(facet)),
+      );
+      const isFree = (each: string) =>
+        !own.includes(each) && libraries.every((file) => !this.claimsOf(file).has(each) && !this.madeUp.get(file)?.has(each));
+      for (let suffix = 2; name === plain || !isFree(name); suffix++) name = `${plain}_${suffix}`;
+    }
+    this.companions.set(key, name);
+    return name;
+  }
+
+  private exportedBy?: Map<string, string[]>;
+
+  /** The library that declares it, and every one that exports it. */
+  private librariesOf(fqn: string): readonly string[] {
+    if (!this.exportedBy) {
+      this.exportedBy = new Map();
+      for (const file of this.files) {
+        for (const each of new Set([...this.namesOf(file).names.values()].flat())) {
+          const list = this.exportedBy.get(each);
+          if (list) list.push(file);
+          else this.exportedBy.set(each, [file]);
+        }
+      }
+    }
+    return [...new Set([sourceFileOfFQN(fqn), ...(this.exportedBy.get(fqn) ?? [])])];
+  }
+
+  /**
+   * What one library's text takes from this pass, for a watch session's cache:
+   * the names its own exports take, and those that push aside something written
+   * beside one of its declarations. A renamed or folded type may be written in
+   * any library, by a signature or by a member restated from another file, so
+   * those are compared beside it (`decisionKey`).
+   */
+  keyOf(file: string): string {
+    const beside = this.declarationsOf(file).flatMap(([fqn, symbol]) =>
+      symbol.facets
+        .filter((facet) => facet.emit && facet.namespace !== "value")
+        .flatMap((facet) => {
+          const stem = this.nameNow(facet);
+          return this.librariesOf(fqn).flatMap((each) =>
+            each === file ? [] : (this.claimsByStem(each).get(stem) ?? []).map((name) => `${stem} ${name}`),
+          );
+        }),
+    );
+    return JSON.stringify([[...this.claimsOf(file).keys()].sort(), beside.sort()]);
+  }
+
+  private decided?: string;
+
+  /** The renamed and folded declarations of the whole program: one string, which every library of a render shares. */
+  get decisionKey(): string {
+    return (this.decided ??= JSON.stringify(this.decisions));
+  }
+
+  private readonly stems = new Map<string, Map<string, string[]>>();
+
+  /** The names a library exports by what they would be written beside: `Point` for `PointExtension` and `Point_zero`. */
+  private claimsByStem(file: string): ReadonlyMap<string, readonly string[]> {
+    const cached = this.stems.get(file);
+    if (cached) return cached;
+    const stems = new Map<string, string[]>();
+    this.stems.set(file, stems);
+    for (const name of this.claimsOf(file).keys()) {
+      const add = (stem: string) => stems.set(stem, [...(stems.get(stem) ?? []), name]);
+      for (let at = name.indexOf("_", 1); at > 0; at = name.indexOf("_", at + 1)) add(name.slice(0, at));
+      for (const suffix of ["Extension", "Augment"]) if (name.endsWith(suffix)) add(name.slice(0, -suffix.length));
+    }
+    return stems;
   }
 
   /** The names `settle` gave a declaration's overloads under another public name (`export { f as g }`). */
@@ -231,8 +511,6 @@ export class ExportNames {
     if (cached) return cached;
     const names = new Set<string>();
     memo.set(file, names);
-    const isMadeUp = (symbol: Symbol, facet: SymbolFacet) =>
-      facet.ir.kind === IRDeclKind.Function && overloadsOf(symbol).length > 1;
     for (const [, symbol] of this.declarationsOf(file)) {
       for (const facet of symbol.facets) {
         if (!facet.emit || (!madeUp && isMadeUp(symbol, facet))) continue;
@@ -265,6 +543,26 @@ function isScoped(symbol: Symbol): boolean {
   return (localPathOf(symbol.facets[0])?.length ?? 1) > 1 || symbol.facets[0].origin.scopes.length > 0;
 }
 
+/** A member of a platform type: it adds to a type and declares none. */
+function augmentsHost(facet: SymbolFacet): boolean {
+  return (facet.ir as IRInterface | IRClass).hostAugmentation !== undefined;
+}
+
+/** One of several overloads: its Dart name has a number or a key, and is never TypeScript's. */
+function isMadeUp(symbol: Symbol, facet: SymbolFacet): boolean {
+  return facet.ir.kind === IRDeclKind.Function && overloadsOf(symbol).length > 1;
+}
+
+function compare(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** The names a scoped declaration may take instead of `name`: with its innermost scope, then with more of them. */
+function qualifiedNames(facet: SymbolFacet, name: string): string[] {
+  const scopes = dartScopeSegments(facet);
+  return scopes.map((_, position) => legalDartName(`${scopes.slice(-position - 1).join("_")}_${name}`, "type"));
+}
+
 function exposureKey(fqn: string, name: string): string {
   return `${fqn}\u0000${name}`;
 }
@@ -285,6 +583,7 @@ function valuePrefix(name: string): string {
 export function publicBase(symbol: Symbol, facet: SymbolFacet, publicName: string): string {
   const legal = legalDartName(publicName, facet.namespace === "value" ? "value" : "type");
   const dual =
-    symbol.facets.some((each) => each.namespace === "type") && symbol.facets.some((each) => each.namespace === "value");
+    isClassBesideValue(symbol) ||
+    (symbol.facets.some((each) => each.namespace === "type") && symbol.facets.some((each) => each.namespace === "value"));
   return dual && facet.namespace === "value" ? valuePrefix(legal) : legal;
 }

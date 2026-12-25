@@ -15,7 +15,9 @@ import { OutputTarget } from "../../src/engine/emitter/targets";
 const TARGETS: OutputTarget[] = ["js_interop", "package:js"];
 const PROGRAMS = 1500;
 const OVERLOADED = ["f", "g", "_h"];
-const SINGLE = ["f_1", "g_1", "g_2", "g_click", "g_1_2", "f_click", "f_2", "f_hover", "g"];
+const SINGLE = ["f_1", "g_1", "g_2", "g_click", "g_1_2", "f_click", "f_2", "f_hover", "g", "f$private"];
+/** Kinds with one name in Dart: `f$private` is what a private one is called (D-67). */
+const KINDS = ["single", "single", "class", "type", "interface", "enum"];
 const FILES = ["a", "b", "c", "index"];
 
 type Sources = Record<string, string>;
@@ -41,19 +43,22 @@ function program(seed: number): Sources {
       const prefix = byList ? "" : "export ";
       if (!byList) listed.add(name);
       if (kind === "class") lines.push(`${prefix}declare class ${name} { ${mark}_0: number }`);
+      else if (kind === "type") lines.push(`${prefix}type ${name} = { ${mark}_0: number };`);
+      else if (kind === "interface") lines.push(`${prefix}interface ${name} { ${mark}_0: number }`);
+      else if (kind === "enum") lines.push(`${prefix}declare enum ${name} { ${mark}_0 = 1 }`);
       else {
         const types = kind === "single" ? ["number"] : kind === "literal" ? ['"click"', '"hover"'] : ["number", "string"];
         types.forEach((type, i) => lines.push(`${prefix}declare function ${name}(${mark}_${i}: ${type}): void;`));
       }
-      // Under its own name, another one, or none when the name is listed already.
-      if (byList) {
+      // Under its own name, another one, or none when the name is listed already or by chance.
+      if (byList && !chance(0.3)) {
         const as = chance(0.5) ? pick([...OVERLOADED, ...SINGLE]) : name;
         list(as, `export { ${name} as ${as} };`);
       }
     };
     const kinds = new Map<string, string>();
-    for (const name of OVERLOADED) if (chance(0.45)) kinds.set(name, pick(["literal", "number", "number", "single"]));
-    for (const name of SINGLE) if (chance(0.12) && !kinds.has(name)) kinds.set(name, pick(["single", "single", "class"]));
+    for (const name of OVERLOADED) if (chance(0.45)) kinds.set(name, pick(["literal", "number", "number", ...KINDS]));
+    for (const name of SINGLE) if (chance(0.12) && !kinds.has(name)) kinds.set(name, pick(KINDS));
     for (const [name, kind] of [...kinds].sort(() => random() - 0.5)) declare(name, kind);
     const starred = new Set<string>();
     for (const from of FILES.slice(0, position)) {
@@ -77,6 +82,15 @@ function program(seed: number): Sources {
 }
 
 const pathOf = (file: string) => `/p/${file}.d.ts`;
+
+/** The one name inside a declaration, which is its own. */
+function markOf(declaration: ts.DeclarationStatement): string {
+  if (ts.isTypeAliasDeclaration(declaration)) return (declaration.type as ts.TypeLiteralNode).members[0].name!.getText();
+  if (ts.isClassDeclaration(declaration) || ts.isInterfaceDeclaration(declaration) || ts.isEnumDeclaration(declaration)) {
+    return declaration.members[0].name!.getText();
+  }
+  return (declaration as ts.FunctionDeclaration).parameters[0].name.getText();
+}
 
 /** Per file, each exported name with the marks of its declaration; undefined for a program with errors. */
 function checked(files: Sources): Map<string, Map<string, string[]>> | undefined {
@@ -114,7 +128,7 @@ function checked(files: Sources): Map<string, Map<string, string[]>> | undefined
         checker.getExportsOfModule(moduleOf(file)).flatMap((symbol): [string, string[]][] => {
           if (suppliers(file, symbol.name, new Set()).size !== 1) return [];
           const marks = (resolved(symbol).declarations ?? []).map((each) =>
-            ts.isClassDeclaration(each) ? each.members[0].name!.getText() : (each as ts.FunctionDeclaration).parameters[0].name.getText(),
+            markOf(each as ts.DeclarationStatement),
           );
           return [[symbol.name, marks]];
         }),
@@ -139,7 +153,7 @@ function visibleNames(dart: ReadonlyMap<string, string>): (file: string) => Map<
   for (const [file, text] of dart) {
     const names = new Map<string, string>();
     for (const [, name, mark] of text.matchAll(/^external void ([\w$]+)\(\w+ ([\w$]+)\);/gm)) names.set(name, mark);
-    for (const [, name, body] of text.matchAll(/^(?:extension type|class) ([\w$]+)\b(?:[^\n]*)\{\n([\s\S]*?)\n\}/gm)) names.set(name, /get (p_\w+);/.exec(body)![1]);
+    for (const [, name, body] of text.matchAll(/^(?:extension type|(?:abstract )?class) ([\w$]+)\b(?:[^\n]*)\{\n([\s\S]*?)\n\}/gm)) names.set(name, /get (p_[\w$]+);/.exec(body)![1]);
     declared.set(file, names);
   }
   const own = (file: string) => [...(declared.get(file)?.keys() ?? []), ...[...(dart.get(file) ?? "").matchAll(/^typedef ([\w$]+) = /gm)].map((match) => match[1])];

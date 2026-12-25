@@ -465,16 +465,20 @@ class ExportGraph {
       }
     }
 
-    // `export = ns` also exposes the members of the merged namespace by name.
+    // `export = ns` also exposes the members of the merged namespace by name, `export = ns.inner` those of `inner`.
     const equals = this.exportEquals(index);
     if (equals && equals !== AMBIGUOUS) {
+      const inner = index.records.flatMap((record) =>
+        record.kind === "assignment" && !record.isDefault ? [record.expression.split(".").slice(1)] : [],
+      )[0] ?? [];
       const groups = new Map<string, string[]>();
       for (const fqn of equals.fqns) {
         const path = this.placements.get(fqn)?.localPath;
-        if (!path || path.length < 2) continue;
-        const list = groups.get(path[1]) ?? [];
+        if (!path || path.length < inner.length + 2 || inner.some((segment, position) => path[position + 1] !== segment)) continue;
+        const name = path[inner.length + 1];
+        const list = groups.get(name) ?? [];
         list.push(fqn);
-        groups.set(path[1], list);
+        groups.set(name, list);
       }
       for (const [name, fqns] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
         set(name, { kind: "decl", fqns, typeOnly: false, derived: true });

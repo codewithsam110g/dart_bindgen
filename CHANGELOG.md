@@ -31,6 +31,9 @@ All notable changes to this project will be documented in this file.
   the script build's global is the module's default export itself, so
   `export default X` binds `R` instead of `R.default` (D-58). hls.js and konva
   need it.
+- A diagnostic, `EXPORT_NOT_REACHABLE`, for an exported name that does not lead
+  to its declaration in the generated library. It should never appear; if it
+  does, please report it (D-67).
 - A typed library API with two entry points (D-40). `dart_bindgen` runs in Node
   and in browsers: `generate()` over a file system you supply (in memory with
   `createMemoryFileSystem`, or the disk), `linkPackage()` for other packages'
@@ -73,6 +76,12 @@ All notable changes to this project will be documented in this file.
   `export *` disagree on, no longer hides one that is: pixi.js gets `System` and
   `MaskMode` back. `export { fn, fn_1 }` keeps both, and `export default` and
   `export =` of a namespace re-export its members.
+- A name your module exports always leads to that export (I-25, D-67). A private
+  type of the same name is left out when it is identical, and any other private
+  declaration is `Name$private`. A class beside a function or global variable of
+  its name keeps the name; the other is `JS$Name`. maplibre-gl's `Point2D` is the
+  exported one, its class is `Point` (was `Point_2`), and howler's global is
+  `JS$Howl` (was `Howl_2`).
 - `toString()` beside a member really named `JS$toString`, and a static
   `toString` below an inherited one, compile in `dart:js_interop` output. The
   halves of a class and an interface merge as in TypeScript when they write an

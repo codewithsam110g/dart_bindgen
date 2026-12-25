@@ -114,12 +114,13 @@ describe("which TypeScript name a star brings decides, not how Dart spells it (D
     expect(directives(dart)[1]).toBe("export 'b.dart';");
   });
 
-  test.each(TARGETS)("a library's own unexported value gives its name up, a type keeps it, %s", async (target) => {
+  test.each(TARGETS)("a library's own unexported value gives its name up, and so does a type (D-67), %s", async (target) => {
     const value = await render({ "b.d.ts": `${single("f")}\n${single("f_2")}`, "a.d.ts": 'declare function f(x: number): void;\nexport * from "./b";' }, target);
     expect(directives(value.dart.get("a.d.ts"))).toEqual(["export 'b.dart';"]);
-    expect(value.dart.get("a.d.ts")).toContain('@JS("f")\nexternal void f_3(num x);');
+    expect(value.dart.get("a.d.ts")).toContain('@JS("f")\nexternal void f$private(num x);');
     const type = await render({ "b.d.ts": "export interface P { x: number }", "a.d.ts": 'type P = { y: number };\nexport declare function use(p: P): void;\nexport * from "./b";' }, target);
-    expect(directives(type.dart.get("a.d.ts"))[0]).toContain("export 'b.dart' hide P");
+    expect(directives(type.dart.get("a.d.ts"))).toEqual(["export 'b.dart';"]);
+    expect(type.dart.get("a.d.ts")).toContain("external void use(P$private p);");
   });
 
   test.each(TARGETS)("two made-up names never meet, %s", async (target) => {
@@ -176,13 +177,13 @@ describe("a re-export without a new name keeps the library's names (CL5-002, D-6
     expect(declared(dart.get("index.d.ts"))).toEqual([]);
   });
 
-  test("a type its library had to rename still gets its own name in the list", async () => {
-    // @mapbox/point-geometry: a function and a class of one name, which Dart cannot have.
+  test("a class beside a function of its name is listed under it (D-67)", async () => {
+    // @mapbox/point-geometry: Dart has one of the two under the name, the class.
     const { dart } = await render(
       { "a.d.ts": "export declare function P(x: number): void;\nexport declare class P { x: number }", "index.d.ts": 'export { P } from "./a";' },
       "js_interop",
     );
-    expect(dart.get("index.d.ts")).toContain("typedef P = P_2;");
+    expect(directives(dart.get("index.d.ts"))).toEqual(["export 'a.dart' show JS$P, P;"]);
   });
 });
 
