@@ -265,6 +265,11 @@ function computedComment(binding: IRBindingName, indent = "  "): string[] {
   return commentLines("//", `Unsupported computed JavaScript member preserved in IR: ${binding.name}`, indent);
 }
 
+/** The top-level name of something written beside the declaration being emitted (D-67). */
+export function companion(context: EmitContext, plain: string): string {
+  return context.index.companionName(context.currentFQN, plain);
+}
+
 function docs(node: { jsDoc?: string }, indent = ""): string[] {
   return dartDocLines(node.jsDoc, indent);
 }
@@ -922,7 +927,7 @@ function jsUtilBinding(
     for (const fn of JS_UTIL_FUNCTIONS) if (context.shadowed?.has(fn)) context.plan.declare(fn);
     return { site: jsUtilSite(context, context, "  ", "this"), name: memberName(member, context.index), target: sink.extension };
   }
-  const name = `${options.ownerDartName}_${dartName(member)}`;
+  const name = companion(options.context, `${options.ownerDartName}_${dartName(member)}`);
   context.plan.declarePublic(name);
   return { site: jsUtilSite(context, context, "", ownerObject(sink, options)), name, target: sink.topLevel };
 }
@@ -958,7 +963,7 @@ function emitProperty(
   const type = chosen.text;
   const name = memberName(property, options.context.index);
   if (isTopLevelStatic(property, options)) {
-    const binding = `${options.ownerDartName}_${name}`;
+    const binding = companion(options.context, `${options.ownerDartName}_${name}`);
     const path = `${options.ownerJsPath}.${jsName(property)}`;
     sink.topLevel.push(...docs(property), jsAnnotation(path), `external ${type} get ${binding};`);
     if (!property.isReadonly) {
@@ -1188,7 +1193,7 @@ function emitMethod(method: IRMethod, sink: MemberSink, options: MemberOptions):
   const notes = [...(chosenReturn.note ? [chosenReturn.note] : []), ...parameters.notes];
   const name = memberName(method, options.context.index);
   if (isTopLevelStatic(method, options)) {
-    const binding = `${options.ownerDartName}_${name}`;
+    const binding = companion(options.context, `${options.ownerDartName}_${name}`);
     sink.topLevel.push(
       ...docs(method),
       jsAnnotation(`${options.ownerJsPath}.${jsName(method)}`),
@@ -1232,7 +1237,7 @@ function emitGetter(getter: IRGetAccessor, sink: MemberSink, options: MemberOpti
     sink.topLevel.push(
       ...docs(getter),
       jsAnnotation(`${options.ownerJsPath}.${jsName(getter)}`),
-      `external ${type} get ${options.ownerDartName}_${name};`,
+      `external ${type} get ${companion(options.context, `${options.ownerDartName}_${name}`)};`,
     );
     return;
   }
@@ -1287,7 +1292,7 @@ function emitSetter(setter: IRSetAccessor, sink: MemberSink, options: MemberOpti
   if (isTopLevelStatic(setter, options)) {
     sink.topLevel.push(
       jsAnnotation(`${options.ownerJsPath}.${jsName(setter)}`),
-      `external set ${options.ownerDartName}_${name}(${parameter});`,
+      `external set ${companion(options.context, `${options.ownerDartName}_${name}`)}(${parameter});`,
     );
     return;
   }
@@ -2806,7 +2811,7 @@ export function emitClass(
       ? [`${abstract ? "abstract " : ""}class ${name}${typeParams}${heritageText(heritage)} {}`]
       : [`${abstract ? "abstract " : ""}class ${name}${typeParams}${heritageText(heritage)} {`, ...sink.body, "}"]),
   ];
-  appendExtension(lines, name, typeParams, typeArgs, sink.extension);
+  appendExtension(lines, name, typeParams, typeArgs, sink.extension, context);
   lines.push(...sink.topLevel);
   return {
     lines,
@@ -3022,9 +3027,10 @@ function appendExtension(
   typeParams: string,
   typeArgs: string,
   members: string[],
+  context: EmitContext,
 ): void {
   if (members.length === 0) return;
-  lines.push(`extension ${name}Extension${typeParams} on ${name}${typeArgs} {`, ...members, "}");
+  lines.push(`extension ${companion(context, `${name}Extension`)}${typeParams} on ${name}${typeArgs} {`, ...members, "}");
 }
 
 interface BagField {
@@ -3207,7 +3213,7 @@ export function emitInterface(
     ...header,
     ...(sink.body.length === 0 ? [`${opening} {}`] : [`${opening} {`, ...sink.body, "}"]),
   ];
-  appendExtension(lines, name, typeParams, typeArgs, sink.extension);
+  appendExtension(lines, name, typeParams, typeArgs, sink.extension, context);
   lines.push(...sink.topLevel);
   return {
     lines,
@@ -3559,7 +3565,7 @@ type JsUtilCallable = Pick<IRMethod, "typeParams" | "parameters" | "returnType" 
 export function emitAugmentation(facet: SymbolFacet, context: EmitContext): EmittedDeclaration {
   const declaration = facet.ir as IRInterface | IRClass;
   const mapped = sdkMapping(declaration.hostAugmentation!)!;
-  const name = `${dartName(declaration)}Augment`;
+  const name = companion(context, `${dartName(declaration)}Augment`);
   const diagnostics: EmitDiagnostic[] = [];
   // Where the extended type comes from, for messages: `Window (dart:html)`, or
   // the `JSDate` the backend generates.
@@ -3865,13 +3871,13 @@ export function emitEnum(facet: SymbolFacet, context: EmitContext): EmittedDecla
       if (!viaJsUtil && isPathSegment(jsName(member))) {
         topLevel.push(
           jsAnnotation(`${path}.${jsName(member)}`),
-          `external ${valueType} get ${name}_${dartName(member)};`,
+          `external ${valueType} get ${companion(context, `${name}_${dartName(member)}`)};`,
         );
         continue;
       }
       // A key that is not a path segment (`light-blue`, `16`, `a.b`), or any member of an enum whose own path is
       // not an `@JS` path: read through the enum object (HD-26, HD-27).
-      const accessor = `${name}_${dartName(member)}`;
+      const accessor = companion(context, `${name}_${dartName(member)}`);
       context.plan.declarePublic(accessor);
       const site = jsUtilSite(context, context, "", ownerObject(owner, { ownerDartName: name, ownerSegments: segments, context }));
       topLevel.push(...jsUtilGetter(site, accessor, member, undefined, valueType, {}));

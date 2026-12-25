@@ -494,6 +494,23 @@ an inherited or restated member) falls back to the numbered name; a subclass
 redeclaring the group gets the same names. `package:js` output keeps the
 numbered names for all of these.
 
+**Exported names come first.** A name your module exports in TypeScript leads to
+that export in the Dart library, in both outputs. Dart has no unexported
+top-level names, so where something else has the name too, it gives way:
+
+- a private interface or type alias that is identical to the exported one is not
+  written; signatures use the exported type;
+- any other private declaration is `Name$private`, with a comment that says
+  which file it is private to. You meet one only where a signature needs it;
+- a namespace's member is qualified (`Inner_Shape`), and a helper type or an
+  overload takes the next free number (`StringOrNum_2`);
+- a class and a function or variable of one name are `Point` and `JS$Point`
+  (`JS$Point_1` and so on for overloads).
+
+Without a clash every name stays as written. After each run the finished
+libraries are checked, and an exported name that does not lead to its
+declaration is reported as `EXPORT_NOT_REACHABLE`.
+
 What `dart:js_interop` rules out is never silent: a member named like an
 `Object` member (`toString`) binds as `JS$toString` (matching HD-28) and keeps
 its key; an exported name with a leading underscore (`_helper`) is public as

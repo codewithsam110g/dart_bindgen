@@ -1715,8 +1715,46 @@ declare namespace AppDep {
       { "a.d.ts": 'declare function f(a: number): void;\nexport * from "./b";\n', "b.d.ts": b("other"), "index.d.ts": 'export * from "./a";\n' },
       ["a.d.ts", "b.d.ts", "index.d.ts"],
       [
-        { name: "the star exports it", write: { "b.d.ts": b("f") }, changed: ["b.d.ts"], check: (dart) => expect(dart).toContain("void f_2(num a)") },
+        { name: "the star exports it", write: { "b.d.ts": b("f") }, changed: ["b.d.ts"], check: (dart) => expect(dart).toContain("void f$private(num a)") },
         { name: "no longer", write: { "b.d.ts": b("other") }, changed: ["b.d.ts"], check: (dart) => expect(dart).toContain("void f(num a)") },
+      ],
+    );
+  }, timeout(60_000));
+
+  test("a private type is the exported one, or gives its name up, as the files say now (D-67)", async () => {
+    const b = (members: string, name = "P") => `export interface ${name} { ${members} }\nexport interface Kept { k: number }\n`;
+    const a = (members: string) =>
+      `type P = { ${members} };\nexport declare class Base { m(p: P): void }\nexport * from "./b";\n`;
+    const isFolded = (dart: string) => {
+      expect(dart).not.toContain("$private");
+      expect(dart).toContain("import 'b.dart' show P;");
+    };
+    const isPrivate = (dart: string) => expect(dart).toContain("void m(P$private p)");
+    await runLeaveJoin(
+      "private types",
+      { "a.d.ts": a("x: number"), "b.d.ts": b("x: string"), "index.d.ts": 'export * from "./a";\n', "sub.d.ts": 'import { Base } from "./index";\nexport declare class Sub extends Base { m(p: any): void }\n' },
+      ["a.d.ts", "b.d.ts", "index.d.ts", "sub.d.ts"],
+      [
+        { name: "the exported type becomes the same", write: { "b.d.ts": b("x: number") }, changed: ["b.d.ts"], check: isFolded },
+        { name: "and another again", write: { "b.d.ts": b("x: number; y: number") }, changed: ["b.d.ts"], check: isPrivate },
+        { name: "the private type becomes the same", write: { "a.d.ts": a("y: number; x: number") }, changed: ["a.d.ts"], check: isFolded },
+        { name: "the exported name goes", write: { "b.d.ts": b("x: number; y: number", "Q") }, changed: ["b.d.ts"], check: (dart) => expect(dart).toContain("void m(P p)") },
+        { name: "and comes back", write: { "b.d.ts": b("x: number; y: number") }, changed: ["b.d.ts"], check: isFolded },
+        { name: "the private type changes", write: { "a.d.ts": a("z: number") }, changed: ["a.d.ts"], check: isPrivate },
+        { name: "both change", write: { "a.d.ts": a("w: string"), "b.d.ts": b("w: string") }, changed: ["a.d.ts", "b.d.ts"], check: isFolded },
+      ],
+    );
+  }, timeout(60_000));
+
+  test("a name beside a class gives way to an export of a library that has both (D-67)", async () => {
+    const b = (name: string) => `export interface ${name} { x: number }\n`;
+    await runLeaveJoin(
+      "names beside a class",
+      { "a.d.ts": "export declare class N { toString(): string }\nexport declare class C extends N { static toString(): string }\n", "b.d.ts": b("Other"), "index.d.ts": 'export * from "./a";\nexport * from "./b";\n' },
+      ["a.d.ts", "b.d.ts", "index.d.ts"],
+      [
+        { name: "the name appears", write: { "b.d.ts": b("C_JS$toString") }, changed: ["b.d.ts"], check: (dart) => expect(dart).toContain("C_JS$toString_2(") },
+        { name: "and goes", write: { "b.d.ts": b("Other") }, changed: ["b.d.ts"], check: (dart) => expect(dart).toContain("C_JS$toString(") },
       ],
     );
   }, timeout(60_000));

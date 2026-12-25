@@ -63,6 +63,7 @@ const PROBES: { name: string; main: string; probe: string; expected: string; env
   { name: "hg9", main: `${SYNTHETIC}/hg9/js_interop/main.dart`, probe: `${SYNTHETIC}/hg9/probe.js`, expected: `${SYNTHETIC}/hg9/main.expected` },
   { name: "hg9_root", main: `${SYNTHETIC}/hg9/root/js_interop/main.dart`, probe: `${SYNTHETIC}/hg9/root/probe.js`, expected: `${SYNTHETIC}/hg9/root/main.expected` },
   { name: "hg12", main: `${SYNTHETIC}/hg12/js_interop/main.dart`, probe: `${SYNTHETIC}/hg12/probe.js`, expected: `${SYNTHETIC}/hg12/main.expected` },
+  { name: "i25", main: `${SYNTHETIC}/i25/js_interop/main.dart`, probe: `${SYNTHETIC}/i25/probe.js`, expected: `${SYNTHETIC}/i25/main.expected` },
   { name: "keys", main: `${TEXT}/runtime/js_interop/main.dart`, probe: `${TEXT}/runtime/probe.js`, expected: `${TEXT}/runtime/main.expected` },
   { name: "jsutil", main: `${TEXT}/jsutil/js_interop/main.dart`, probe: `${TEXT}/jsutil/probe.js`, expected: `${TEXT}/jsutil/main.expected` },
   { name: "jsutil_root", main: `${TEXT}/jsutil/js_interop/main_root.dart`, probe: `${TEXT}/jsutil/probe.js`, expected: `${TEXT}/jsutil/main_root.expected` },
@@ -307,6 +308,25 @@ describe.skipIf(!ENABLED)("Dart acceptance gate, dart:js_interop output", () => 
     );
     expect(run("node", ["rel001_002_wasm.mjs"], root)).toBe(expected);
   }, 900_000);
+
+  test("dart2wasm passes the exported type, and a `$private` one, through a signature (I-25, D-67)", () => {
+    const wasmOut = join(root, "i25_out.wasm");
+    copyFileSync(resolve("def_files/synthetic/i25/js_interop/main.dart"), join(root, "web", "i25_wasm_main.dart"));
+    copyFileSync(resolve("def_files/synthetic/i25/probe.js"), join(root, "i25_wasm_probe.cjs"));
+    run("dart", ["compile", "wasm", "-o", wasmOut, "web/i25_wasm_main.dart"], root);
+    writeFileSync(
+      join(root, "i25_wasm.mjs"),
+      [
+        `import { readFileSync } from "fs";`,
+        `import "./i25_wasm_probe.cjs";`,
+        `import { compile } from ${JSON.stringify(pathToFileURL(join(root, "i25_out.mjs")).href)};`,
+        `const app = await compile(readFileSync(${JSON.stringify(wasmOut)}));`,
+        `(await app.instantiate({})).invokeMain();`,
+      ].join("\n"),
+    );
+    // A `num` from JavaScript is a double here.
+    expect(run("node", ["i25_wasm.mjs"], root).replace(/^(\d+)\.0$/gm, "$1")).toBe(readFileSync(resolve("def_files/synthetic/i25/main.expected"), "utf8"));
+  }, 600_000);
 
   for (const probe of PROBES) {
     test(`dart2js output matches the package:js probe at runtime: ${probe.name}`, () => {

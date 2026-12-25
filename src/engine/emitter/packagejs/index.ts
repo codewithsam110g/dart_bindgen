@@ -29,6 +29,7 @@ import { ExportNames } from "./exportNames";
 import { LibraryPlan, siblingUri } from "./library";
 import { EXPORTS_MARKER, IMPORT_CLOSE, IMPORT_OPEN, IMPORT_SEP, SUPPORT_CLOSE, SUPPORT_OPEN } from "./markers";
 import { ProgramIndex, sdkAugmentation, unhideTopLevelNames } from "./program";
+import { reachabilityDiagnostics } from "./reachable";
 import { ExportAlias, planPublicNames, ReExport } from "./publicNames";
 import { needsRuntimePath, planRoutes, RoutePlan, umdRootOf } from "./routes";
 import { commentLines, dartString } from "./text";
@@ -92,6 +93,7 @@ export function createPackageJsBackend(options: PackageJsOptions = {}): Backend 
           cached !== undefined &&
           !session!.dirty.has(input.sourceFile) &&
           !cached.volatile &&
+          cached.decisionKey === index.exports.decisionKey &&
           cached.routeKey === exportKeyOf(input, index, routes);
         const draft = reusable ? cached : renderLibrary(input, index, options, routes);
         session?.cache.set(input.sourceFile, draft);
@@ -116,11 +118,13 @@ export function createPackageJsBackend(options: PackageJsOptions = {}): Backend 
           comments: [],
           volatile: false,
           routeKey: "",
+          decisionKey: "",
         });
       }
       const settled = settleReExports(drafts);
       const hidden = resolveExports(settled, index.exports);
       const result = new Map<string, RenderedLibrary>();
+      const finished = new Map<string, readonly string[]>();
       for (const [file, draft] of settled) {
         const exportLines = [
           ...draft.reExports
@@ -136,10 +140,25 @@ export function createPackageJsBackend(options: PackageJsOptions = {}): Backend 
           ),
           diagnostics: draft.diagnostics,
         });
+        finished.set(file, exportLines);
       }
-      return result;
+      return withReachability(result, settled, finished, index);
     },
   };
+}
+
+/** Adds what `reachabilityDiagnostics` finds to the finished libraries; the drafts may be cached ones. */
+export function withReachability(
+  libraries: Map<string, RenderedLibrary>,
+  drafts: ReadonlyMap<string, LibraryDraft>,
+  exportLines: ReadonlyMap<string, readonly string[]>,
+  index: ProgramIndex,
+): Map<string, RenderedLibrary> {
+  for (const [file, found] of reachabilityDiagnostics(drafts, exportLines, index)) {
+    const library = libraries.get(file)!;
+    libraries.set(file, { ...library, diagnostics: [...library.diagnostics, ...found] });
+  }
+  return libraries;
 }
 
 /** Who exports what in the program, over the names its declarations have so far. */
@@ -168,6 +187,8 @@ export interface LibraryDraft extends RenderedLibrary {
   volatile: boolean;
   /** What the route plan said about this library when it was rendered. */
   routeKey: string;
+  /** The names given up to exports anywhere in the program (`ExportNames.decisionKey`). */
+  decisionKey: string;
 }
 
 export interface DeclaredNames {
@@ -386,6 +407,7 @@ function renderLibrary(
     ...(root ? { jsRoot: root } : {}),
     ...(input.supportPath ? { shared: { path: input.supportPath, used: new Set<string>() } } : {}),
   };
+  plan.reserve(index.exports.publicNamesOf(input.sourceFile));
   const diagnostics: BackendDiagnostic[] = [...routes.conflictsOf(input.sourceFile)];
 
   const facets = (symbols: readonly Symbol[]) =>
@@ -414,7 +436,7 @@ function renderLibrary(
     context.notes!.length = 0;
     try {
       const own = index.dartNameOf(index.aliasOwnerOf(symbol.fqn) ?? facet);
-      emitted = recordDeclaration(declarations, plan, symbol.fqn, own, () => emitFacet(facet, context, symbol.fqn));
+      emitted = recordDeclaration(declarations, plan, index.writtenFor(symbol.fqn), own, () => emitFacet(facet, context, symbol.fqn));
       // What lowering a type found, and no line of the declaration says (D-09): once each.
       for (const message of new Set(context.notes!.map((note) => `${note.code}\u0000${note.message}`))) {
         const [code, text] = message.split("\u0000");
@@ -535,6 +557,7 @@ function renderLibrary(
     // file, so such a library is never served from the cache.
     volatile: names.aliasLines.length > 0,
     routeKey: exportKeyOf(input, index, routes),
+    decisionKey: index.exports.decisionKey,
   };
 }
 
@@ -548,12 +571,18 @@ export function declaredNamesOf(input: LibraryInput, index: ProgramIndex): strin
  * its declarations' runtime paths, what its export lists resolve to, and the
  * Dart names those resolve to (the `show` lists spell them).
  */
-function exportKeyOf(input: LibraryInput, index: ProgramIndex, routes: RoutePlan): string {
+export function exportKeyOf(input: LibraryInput, index: ProgramIndex, routes: RoutePlan): string {
   // Where shared support lives is part of what a library says: one library
   // declares it inline, several import it (E-40), so a library rendered under
   // the other placement is never reused (DAR-017).
   // An overload's name, and an unexported declaration's, gives way to what other files export (D-65).
-  const key = JSON.stringify([routes.keyOf(input.sourceFile), input.supportPath ?? null, declaredNamesOf(input, index)]);
+  // And what a public name pushed aside or stands for, here or in a file this one takes types from (D-67).
+  const key = JSON.stringify([
+    routes.keyOf(input.sourceFile),
+    input.supportPath ?? null,
+    declaredNamesOf(input, index),
+    index.exports.keyOf(input.sourceFile),
+  ]);
   if (input.moduleExports.length === 0) return key;
   const targets = input.moduleExports.flatMap((record) =>
     record.kind === "named"
@@ -570,26 +599,48 @@ function exportKeyOf(input: LibraryInput, index: ProgramIndex, routes: RoutePlan
   return JSON.stringify([key, input.moduleExports, dartNames]);
 }
 
+/**
+ * A declaration under the name and with the documentation it has in the
+ * output, or undefined when it is not written: an alias that solely owns an
+ * object literal is emitted as the class (§5.11), and a private type the public
+ * one stands for not at all (D-67). A copy: the other backend reads the shared
+ * IR's own names.
+ */
+export function asWritten(facet: SymbolFacet, index: ProgramIndex, fqn: string): SymbolFacet | undefined {
+  if (index.isOwningAlias(facet)) return undefined;
+  const owner = index.aliasOwnerOf(fqn);
+  const named = owner ?? facet;
+  if (index.isFolded(named, index.writtenFor(fqn))) return undefined;
+  const dartName = index.dartNameOf(named);
+  if (!owner && dartName === (facet.ir.dartName ?? facet.ir.name)) return facet;
+  const gaveWay = index.exports.gaveWayTo(named);
+  const written = named.ir.jsDoc ?? facet.ir.jsDoc;
+  const jsDoc =
+    gaveWay === undefined
+      ? written
+      : privateDoc(
+          `Private to \`${basename(named.origin.filePath)}\`; ` +
+            (gaveWay.isExported ? `not the exported \`${gaveWay.name}\`.` : `\`${gaveWay.name}\` is kept for what belongs to another declaration.`),
+          written,
+        );
+  return { ...facet, ir: { ...facet.ir, dartName, ...(jsDoc ? { jsDoc } : {}) } };
+}
+
+/** The line that says a declaration is private, above the documentation it has. */
+function privateDoc(note: string, written: string | undefined): string {
+  const line = `/** ${note.replace(/\*\//g, "* /")}${written ? "\n *\n" : ""} */`;
+  return written ? `${line}\n${written.includes("/**") ? written : `/** ${written} */`}` : line;
+}
+
 function emitFacet(
   facet: SymbolFacet,
   context: EmitContext,
   fqn: string,
 ): EmittedDeclaration {
   if (facet.ir.modifiers.isAnonymousDefault) return emitAnonymousDefault(facet);
-  // §5.11: an alias that solely owns an object literal is emitted as the class.
-  if (context.index.isOwningAlias(facet)) return { lines: [], diagnostics: [] };
-  const owner = context.index.aliasOwnerOf(fqn);
-  const resolvedName = context.index.dartNameOf(owner ?? facet);
-  if (owner || resolvedName !== (facet.ir.dartName ?? facet.ir.name)) {
-    facet = {
-      ...facet,
-      ir: {
-        ...facet.ir,
-        dartName: resolvedName,
-        ...(owner?.ir.jsDoc ? { jsDoc: owner.ir.jsDoc } : {}),
-      },
-    };
-  }
+  const named = asWritten(facet, context.index, fqn);
+  if (!named) return { lines: [], diagnostics: [] };
+  facet = named;
   // The declaration's FQN decides its runtime path, so every kind carries it.
   const scoped = { ...context, currentFQN: fqn };
   switch (facet.ir.kind) {

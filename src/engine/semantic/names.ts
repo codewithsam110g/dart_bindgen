@@ -175,6 +175,15 @@ interface TopLevelEntry {
   isMadeUp: boolean;
 }
 
+/**
+ * `declare class Point` with `declare function Point`, or an exported class
+ * with a global `var` of its name (howler's `Howl`): the class keeps the name.
+ */
+export function isClassBesideValue(symbol: Symbol): boolean {
+  const kinds = symbol.facets.map((facet) => facet.ir.kind);
+  return kinds.includes(IRDeclKind.Class) && (kinds.includes(IRDeclKind.Function) || kinds.includes(IRDeclKind.Variable));
+}
+
 function allocateTopLevelNames(
   draft: ReadonlyMap<string, readonly Symbol[]>,
   report: SemanticReport,
@@ -190,7 +199,8 @@ function allocateTopLevelNames(
     const hasSeparateValue = symbol.facets.some(
       (facet) => facet.namespace === "value",
     );
-    const isDual = hasSeparateType && hasSeparateValue;
+    // A class is a type too: beside another value of its name it keeps the name (D-67).
+    const isDual = (hasSeparateType && hasSeparateValue) || isClassBesideValue(symbol);
     const publicName = publicNames.get(fqn);
     for (const facet of symbol.facets) {
       if (!facet.emit) continue;
@@ -364,7 +374,8 @@ function classNeedsInteropExtension(declaration: IRClass): boolean {
   );
 }
 
-function dartScopeSegments(facet: SymbolFacet): string[] {
+/** A scope's part of a Dart name (`B` in `B_Point`), outermost first. */
+export function dartScopeSegments(facet: SymbolFacet): string[] {
   return facet.origin.scopes.flatMap((scope) => {
     if (scope.kind === "global") return [];
     const raw =

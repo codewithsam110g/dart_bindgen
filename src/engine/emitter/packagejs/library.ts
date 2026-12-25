@@ -164,6 +164,13 @@ export class LibraryPlan {
     return this.published;
   }
 
+  /** Names the library's exports have from TypeScript: nothing the backend makes up takes one (D-67). */
+  reserve(names: ReadonlySet<string>): void {
+    this.reserved = names;
+  }
+
+  private reserved: ReadonlySet<string> = new Set();
+
   isDeclared(name: string): boolean {
     return this.declared.has(name);
   }
@@ -323,6 +330,7 @@ export class LibraryPlan {
   private allocateSupportNames(requestedImportNames: Set<string>): string[] {
     const taken = (name: string) =>
       this.declared.has(name) ||
+      this.reserved.has(name) ||
       this.coreNames.has(name) ||
       requestedImportNames.has(name) ||
       DART_RESERVED_WORDS.has(name);
@@ -351,6 +359,12 @@ export class LibraryPlan {
         .sort((a, b) => this.supports[a].key.localeCompare(this.supports[b].key));
       if (members.length === 1 && free(members[0], base)) {
         claim(members[0], base);
+        continue;
+      }
+      if (members.length === 1 && this.reserved.has(base) && !this.declared.has(base)) {
+        let suffix = 2;
+        while (!free(members[0], `${base}_${suffix}`)) suffix++;
+        claim(members[0], `${base}_${suffix}`);
         continue;
       }
       for (const index of members) {

@@ -50,8 +50,8 @@ void main() {
   // PLN-005: a non-generic redeclaration of a generic method.
   print(heritage.Concrete().id('v'));
   // DAR-007: the hoisted static and the free function of the same JavaScript name.
-  print(heritage.Heir_foo());
   print(heritage.Heir_foo_2());
+  print(heritage.Heir_foo());
   // DAR-008: the renamed alias at every use site.
   print(aliases.pick(aliases.x));
   // CA-25: two literals, two types.

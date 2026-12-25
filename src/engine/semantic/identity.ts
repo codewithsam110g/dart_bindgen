@@ -1,4 +1,5 @@
 import { IRDeclKind } from "@ir/declaration";
+import { IRInterface } from "@ir/interface";
 import { IRParameter, IRTypeParam } from "@ir/signature";
 import { IRType, TypeKind } from "@ir/type";
 import { IRTypeAlias } from "@ir/typealias";
@@ -14,7 +15,17 @@ import { followRedirects } from "./types";
 export type TypeIdentity = (type: IRType, isOptional?: boolean) => string;
 
 /** A type in the form that is compared: what makes it another type to TypeScript, and only that. */
-type Compared = IRType & { marks?: string[]; mutable?: boolean };
+type Compared = IRType & { marks?: string[]; mutable?: boolean; shape?: unknown };
+
+/** What comparing whole declarations needs beside comparing two types of one file. */
+interface Expansion {
+  /** The interface whose members are compared in place of its name, if it is one. */
+  interfaceOf: (fqn: string) => IRInterface | undefined;
+  /** Called for a type whose identity the IR cannot answer for. */
+  uncertain: () => void;
+  /** Called for every type looked at. */
+  step: () => void;
+}
 
 /**
  * Type identity for merged declarations (D-60, RC2-007). TypeScript compares
@@ -32,6 +43,19 @@ export function typeIdentity(
   redirects: ReadonlyMap<string, string>,
   files: ReadonlySet<string>,
 ): TypeIdentity {
+  const { normal, withoutUndefined } = comparison(draft, redirects, files);
+  return (type, isOptional = false) => {
+    const compared = normal(type, new Map(), new Set());
+    return semanticKey(isOptional ? withoutUndefined(compared) : compared);
+  };
+}
+
+function comparison(
+  draft: ReadonlyMap<string, readonly Symbol[]>,
+  redirects: ReadonlyMap<string, string>,
+  files: Pick<ReadonlySet<string>, "has">,
+  expansion?: Expansion,
+) {
   type Scope = ReadonlyMap<string, IRType>;
 
   const aliasOf = (fqn: string): IRTypeAlias | undefined =>
@@ -82,6 +106,9 @@ export function typeIdentity(
       const mutable = type.host.qualifiedName === "Array";
       return nullableAs({ kind: TypeKind.Array, name: "array", isNullable: false, mutable, elementType: args[0] } as Compared, type);
     }
+    if (expansion && !type.host && (type.reference?.lookup.kind !== "checker" || type.reference.lookup.candidates.length === 0)) {
+      expansion.uncertain();
+    }
     if (type.reference?.lookup.kind !== "checker") return marked({ ...type, genericArgs: args }, marksOf(type));
     const candidates = [
       ...new Set(
@@ -99,6 +126,16 @@ export function typeIdentity(
         if (argument) bound.set(each.name, argument);
       });
       return nullableAs(normal(alias.type, bound, inner), type);
+    }
+    const declaration = candidates.length === 1 && !open.has(candidates[0]) ? expansion?.interfaceOf(candidates[0]) : undefined;
+    if (declaration) {
+      const inner = new Set([...open, candidates[0]]);
+      const bound = new Map<string, IRType>();
+      declaration.typeParams.forEach((each, position) => {
+        const argument = args[position] ?? (each.default ? normal(each.default, bound, inner) : undefined);
+        if (argument) bound.set(each.name, argument);
+      });
+      return nullableAs(members(declaration, bound, inner), type);
     }
     return nullableAs(
       {
@@ -142,7 +179,57 @@ export function typeIdentity(
     return marked({ kind: type.kind, name: type.name, isNullable: false, unionTypes: [...members.values()] }, marks);
   }
 
+  /** An interface as its members, whatever it is called and in whichever order they are written. */
+  function members(declaration: IRInterface, scope: Scope, open: ReadonlySet<string>): Compared {
+    const typed = (type: IRType, isOptional: boolean, inner = scope) => {
+      const compared = normal(type, inner, open);
+      return isOptional ? withoutUndefined(compared) : compared;
+    };
+    const signature = (value: { typeParams: IRTypeParam[]; parameters: IRParameter[]; returnType?: IRType }) => {
+      const own = new Set(value.typeParams.map((each) => each.name));
+      const inner = own.size === 0 ? scope : new Map([...scope].filter(([name]) => !own.has(name)));
+      return {
+        typeParams: params(value.typeParams, inner, open),
+        parameters: value.parameters.map((each) => parameter(each, inner, open)),
+        ...(value.returnType ? { returnType: normal(value.returnType, inner, open) } : {}),
+      };
+    };
+    const sorted = (list: readonly unknown[]) => list.map((each) => semanticKey(each)).sort();
+    const byKey = <T extends { name: string; jsName?: string }>(list: readonly T[], of: (value: T) => object) => {
+      const groups = new Map<string, unknown[]>();
+      for (const each of list) {
+        const key = each.jsName ?? each.name;
+        groups.set(key, [...(groups.get(key) ?? []), of(each)]);
+      }
+      return sorted([...groups].map(([key, values]) => ({ key, values })));
+    };
+    const shape = {
+      heritage: sorted(declaration.extends.map((each) => normal(each, scope, open))),
+      properties: byKey(declaration.properties, (each) => ({
+        isOptional: each.isOptional,
+        isReadonly: each.isReadonly,
+        type: typed(each.type, each.isOptional),
+      })),
+      // Overloads are tried in order, so theirs counts.
+      methods: byKey(declaration.methods, (each) => ({ isOptional: each.isOptional, ...signature(each) })),
+      getters: byKey(declaration.getAccessors, (each) => ({ type: typed(each.type, false) })),
+      setters: byKey(declaration.setAccessors, (each) => parameter(each.parameter, scope, open)),
+      calls: declaration.callSignatures.map((each) => signature(each)),
+      constructs: declaration.constructSignatures.map((each) => signature(each)),
+      indexes: sorted(
+        declaration.indexSignatures.map((each) => ({
+          isReadonly: each.isReadonly,
+          key: normal(each.keyType, scope, open),
+          value: normal(each.valueType, scope, open),
+        })),
+      ),
+    };
+    return marked({ kind: TypeKind.Object, name: "", isNullable: false, shape }, []);
+  }
+
   function normal(type: IRType, scope: Scope, open: ReadonlySet<string>): Compared {
+    expansion?.step();
+    if (type.kind === TypeKind.Unsupported) expansion?.uncertain();
     if (type.kind === TypeKind.TypeReference) return reference(type, scope, open);
     if (type.kind === TypeKind.Union) return union(type, scope, open);
     let inner = scope;
@@ -168,8 +255,73 @@ export function typeIdentity(
     return type.kind === TypeKind.Null || type.kind === TypeKind.Undefined ? compared : marked(compared, marksOf(type));
   }
 
-  return (type, isOptional = false) => {
-    const compared = normal(type, new Map(), new Set());
-    return semanticKey(isOptional ? withoutUndefined(compared) : compared);
+  return { normal, withoutUndefined, params, members };
+}
+
+/** Types looked at before two declarations count as different: a wide web of interfaces would take forever. */
+const COMPARISON_LIMIT = 20_000;
+
+/**
+ * Which of the pairs of declarations, `from` and `to`, TypeScript calls
+ * identical (D-67): interfaces and type aliases with the same type parameters,
+ * heritage and members, whatever the files they are in call the types they
+ * use. A pair may refer to itself and to the other pairs, so all of them are
+ * taken for identical first and the ones that then differ drop out, until none
+ * does. Where the IR cannot tell (a type it has no form for), they are not.
+ */
+export function identicalDeclarations(
+  symbols: ReadonlyMap<string, readonly Symbol[]>,
+  pairs: ReadonlyMap<string, string>,
+): Map<string, string> {
+  const everywhere = { has: () => true };
+  const typeOf = (fqn: string) => symbols.get(fqn)?.[0]?.facets.find((facet) => facet.namespace === "type" && facet.emit);
+  /** Hoisted literals are compared by their members always, named interfaces only when their names differ (`deep`). */
+  const keyOf = (fqn: string, assumed: ReadonlyMap<string, string>, deep: boolean): string | undefined => {
+    let isCertain = true;
+    let steps = 0;
+    const { normal, params, members } = comparison(symbols, assumed, everywhere, {
+      interfaceOf: (each) => {
+        const facet = isCertain ? typeOf(each) : undefined;
+        if (facet?.ir.kind !== IRDeclKind.Interface || (facet.ir as IRInterface).hostAugmentation) return undefined;
+        return deep || facet.synthetic === "anonymousType" ? (facet.ir as IRInterface) : undefined;
+      },
+      uncertain: () => void (isCertain = false),
+      step: () => {
+        if (++steps > COMPARISON_LIMIT) isCertain = false;
+      },
+    });
+    const facet = typeOf(fqn);
+    if (!facet) return undefined;
+    const declaration = facet.ir as IRInterface | IRTypeAlias;
+    // A type parameter is its position: its name is no part of the type.
+    const scope = new Map<string, IRType>(
+      declaration.typeParams.map((each, position) => [
+        each.name,
+        { kind: TypeKind.TypeReference, name: `#${position}`, isNullable: false },
+      ]),
+    );
+    const open = new Set([assumed.get(fqn) ?? fqn]);
+    const compared = {
+      typeParams: params(declaration.typeParams, scope, open).map(({ constraint, default: fallback }) => ({
+        constraint: constraint ?? null,
+        fallback: fallback ?? null,
+      })),
+      type:
+        declaration.kind === IRDeclKind.Interface
+          ? members(declaration as IRInterface, scope, open)
+          : normal((declaration as IRTypeAlias).type, scope, open),
+    };
+    return isCertain ? semanticKey(compared) : undefined;
   };
+  const same = (from: string, to: string, assumed: ReadonlyMap<string, string>) =>
+    [false, true].some((deep) => {
+      const key = keyOf(from, assumed, deep);
+      return key !== undefined && key === keyOf(to, assumed, deep);
+    });
+  let assumed = new Map(pairs);
+  for (;;) {
+    const kept = new Map([...assumed].filter(([from, to]) => same(from, to, assumed)));
+    if (kept.size === assumed.size) return kept;
+    assumed = kept;
+  }
 }
