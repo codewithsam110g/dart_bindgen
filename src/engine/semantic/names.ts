@@ -43,7 +43,7 @@ export function assignSemanticNames(
   for (const [fqn, group] of draft) {
     for (const symbol of group) {
       for (const facet of symbol.facets) {
-        assignMemberNames(fqn, facet.ir, report, overloadNumbers);
+        assignMemberNames(fqn, facet.ir, report, overloadNumbers, publicNames.get(fqn));
         assignNestedNames(facet.ir, report);
       }
     }
@@ -279,7 +279,11 @@ function allocateName(
   return `${preferred}_${suffix}`;
 }
 
-function generatedCompanionNames(
+/**
+ * Every top-level name a declaration of this name may bring with it, reserved
+ * at allocation; a name chosen later must stay clear of them too.
+ */
+export function generatedCompanionNames(
   facet: SymbolFacet,
   declarationName: string,
 ): string[] {
@@ -370,7 +374,11 @@ function assignMemberNames(
   declaration: IRDeclarationUnion,
   report: SemanticReport,
   overloadNumbers: ReadonlyMap<IRBindingName, OverloadNumberInfo>,
+  publicName?: string,
 ): void {
+  // The name the type itself gets when its module exports it under another one
+  // only (HD-18): a member of that name would be read as its constructor too.
+  const emittedName = publicName === undefined ? undefined : legalDartName(publicName, "type");
   if (declaration.kind === IRDeclKind.Enum) {
     const owner = declaration as IREnum;
     // Members are static on the enum's class: its own name and every `Object`
@@ -382,6 +390,7 @@ function assignMemberNames(
       (_nodes, name) =>
         name === owner.name ||
         name === legalDartName(owner.name, "type") ||
+        name === emittedName ||
         OBJECT_MEMBER_NAMES.has(name),
       overloadNumbers,
     );
@@ -411,7 +420,7 @@ function assignMemberNames(
     ownerFQN,
     groups,
     report,
-    (nodes, name) => reservedMemberName(owner, nodes, name),
+    (nodes, name) => name === emittedName || reservedMemberName(owner, nodes, name),
     overloadNumbers,
   );
 }

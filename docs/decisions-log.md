@@ -517,3 +517,11 @@ D-05–D-15 is in [history/plan-s0-s6.md](history/plan-s0-s6.md).
 - **Why:** once I-20 merged pixi.js's `Container`, six genuine overrides (`RenderLayer`, `ParticleContainer`) with `U extends Container` became invalid overrides of a base whose bound is a comment, and dart2js refused them. No other package has such an override.
 - **Ref:** I-20, D-48, D-49, `src/engine/emitter/packagejs/declarations.ts` (`overrideBounds`)
 
+### D-62: A library exports a declaration with everything written for it, under the names its library uses
+- **Status:** Accepted
+- **Scope:** area: emitter
+- **Date:** 2026-12-25
+- **Decision:** **Refines D-59 and HD-18.** Every `show` and `hide` list is written from the public names the declaring library really wrote for a declaration: every overload, the type beside a value, a class's extension, and statics bound beside it. A renamed class brings the original's extension and statics, because a `typedef` cannot carry them. A literal overload keeps its key under a new name (`export { on as listen }` gives `listen_click`). The overloads of a re-exported `_fn` have the declaring library's names (`$fn_1` in `dart:js_interop` output, `JS$_fn_1` in `package:js` output, HD-30); a renamed export (`fn as _x`) is `JS$_x_1`. This adds names to barrels whose output compiled with `1.1.1`; none was removed from the 26 real packages (138 added). It overrides D-48 rule 11 for those files, which the parity allow-list names.
+- **Why:** barrels were written from other names than the library's own, so overloads were listed under names that no longer existed and extension members could not be called through a barrel (RC2-002 to RC2-004). One `dart:js_interop` name changes against 1.1.x: a barrel's `JS$_fn_1` becomes `$fn_1`, the name `export *` already gave it.
+- **Ref:** [HG-9](hardening/milestones/HG-9.md), `settleReExports` in `src/engine/emitter/packagejs/index.ts`
+

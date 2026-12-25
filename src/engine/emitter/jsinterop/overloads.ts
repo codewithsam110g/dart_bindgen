@@ -9,6 +9,7 @@ import { IRParameter } from "@ir/signature";
 import { IRType, TypeKind } from "@ir/type";
 import { IRTypeAlias } from "@ir/typealias";
 import { DART_RESERVED_WORDS } from "@engine/semantic/keywords";
+import { generatedCompanionNames } from "@engine/semantic/names";
 import { dartName } from "../packagejs/declarations";
 import type { ProgramIndex } from "../packagejs/program";
 import { isCallableOnly } from "../packagejs/typedefs";
@@ -18,8 +19,8 @@ import type { JsEmitContext } from "./types";
  * Literal-keyed overload naming for `dart:js_interop` output (RS-32, the OVL
  * brief). In one overload group — one owner, one JavaScript name: a top-level
  * function, an instance or static method group — the first parameter position
- * where at least two overloads have a single string-literal type keys the
- * overloads whose parameter there is a single string literal: each is named
+ * where the overloads' single string-literal types tell at least two of them
+ * apart keys the overloads whose parameter there is a single string literal: each is named
  * `<base>_<key>`, `<base>` the name the semantic layer stored on the member
  * (`overloadBase`; never split off an identifier, D-11) and `<key>` the
  * literal as a lowerCamelCase Dart identifier. A union of literals does not
@@ -28,8 +29,8 @@ import type { JsEmitContext } from "./types";
  *
  * Fallback (policy rule 4): a key that is empty, not an identifier after
  * conversion, or a Dart reserved word falls back, and so does every overload
- * involved when a candidate name would equal another name of the type —
- * another literal's key, another member, or an inherited or restated member
+ * involved when a candidate name would equal another name of the type — its
+ * own name, another literal's key, another member, or an inherited or restated member
  * (D-50). One exception keeps hierarchies consistent (policy rule 5): an
  * inherited name under the same JavaScript key is the type redeclaring that
  * group, so the same name is the point, not a collision.
@@ -69,8 +70,9 @@ function literalOf(type: IRType, index: ProgramIndex, seen: Set<string>): string
 
 /**
  * The literal of every overload of one parameter position, at the first
- * position where two or more of them have one; `undefined` when no position
- * qualifies. A member without the position's parameter holds `undefined`.
+ * position that holds two different ones; `undefined` when no position
+ * qualifies. Overloads that all share a literal there (`kind: "ev"`) are not
+ * told apart by it, so the next position is tried (RC2-018). A member without the position's parameter holds `undefined`.
  */
 function keyLiterals(
   signatures: readonly { parameters: readonly IRParameter[] }[],
@@ -81,7 +83,7 @@ function keyLiterals(
     const literals = signatures.map((signature) =>
       literalAt(signature.parameters[position], index, new Set()),
     );
-    if (literals.filter((literal) => literal !== undefined).length >= 2) return literals;
+    if (new Set(literals.filter((literal) => literal !== undefined)).size >= 2) return literals;
   }
   return undefined;
 }
@@ -101,8 +103,8 @@ function camelKey(literal: string): string | undefined {
 }
 
 /**
- * The keyed name of one overload group's members, before the type-level
- * collision checks: `undefined` per member when it does not key. Two literals
+ * The key of one overload group's members, before the type-level collision
+ * checks: `undefined` per member when it does not key. Two literals
  * converting to one key fall back together (rule 4, "another literal's key").
  */
 function groupKeys(
@@ -124,8 +126,7 @@ function groupKeys(
     if (key === undefined) return undefined;
     // Two literals that convert to one key: both overloads involved keep
     // their numbered names.
-    if ((counts.get(key) ?? 0) > 1) return undefined;
-    return `${member.overloadBase}_${key}`;
+    return (counts.get(key) ?? 0) > 1 ? undefined : key;
   });
 }
 
@@ -170,8 +171,8 @@ function projectParent(type: IRType, context: JsEmitContext): Declaration | unde
 }
 
 /**
- * The literal-keyed names of one backend run: the keyed name of every member
- * and top-level function that keeps one, computed per declaring declaration
+ * The literal-keyed member names of one backend run: the keyed name of every
+ * member that keeps one, computed per declaring declaration
  * and memoized for the run, so a restated member (D-50) carries the name its
  * declaring type gave it and a subclass redeclaring a group gets the same
  * names (policy rules 5 and 6). Created per render and never shared across
@@ -181,7 +182,8 @@ export class OverloadNaming {
   private declaredMembers?: Map<IRBindingName, Declaration>;
   private readonly names = new Map<Declaration, Map<IRBindingName, string>>();
   private readonly inherited = new Map<Declaration, Map<string, Set<string>>>();
-  private readonly topLevel = new Map<string, Map<SymbolFacet, string>>();
+  /** The Dart name each class and interface is emitted under. */
+  private readonly typeNames = new Map<Declaration, string>();
 
   /** The Dart name a member is written with: its keyed name when it has one, else today's. */
   nameOf(member: IRBindingName, context: JsEmitContext): string {
@@ -191,26 +193,15 @@ export class OverloadNaming {
     return this.namesOf(declaration, context).get(member) ?? dartName(member);
   }
 
-  /** The keyed name of a top-level function facet, when it keeps one. */
-  topLevelNameOf(facet: SymbolFacet, fqn: string, context: JsEmitContext): string | undefined {
-    if (facet.ir.kind !== IRDeclKind.Function || facet.ir.overloadBase === undefined) return undefined;
-    const file = sourceFileOfFQN(fqn);
-    let names = this.topLevel.get(file);
-    if (!names) {
-      names = this.computeTopLevelNames(file, context);
-      this.topLevel.set(file, names);
-    }
-    return names.get(facet);
-  }
-
   private declaringMemberOf(member: IRBindingName, context: JsEmitContext): Declaration | undefined {
     if (!this.declaredMembers) {
       const declared = new Map<IRBindingName, Declaration>();
-      for (const group of context.index.symbols.values()) {
+      for (const [fqn, group] of context.index.symbols) {
         for (const symbol of group) {
           for (const facet of symbol.facets) {
             if (facet.ir.kind !== IRDeclKind.Class && facet.ir.kind !== IRDeclKind.Interface) continue;
             const declaration = facet.ir as Declaration;
+            this.typeNames.set(declaration, context.index.dartNameOf(context.index.aliasOwnerOf(fqn) ?? facet));
             for (const entry of membersOf(declaration)) {
               if (!declared.has(entry)) declared.set(entry, declaration);
             }
@@ -243,10 +234,10 @@ export class OverloadNaming {
     }
     const candidates: { member: IRMethod; name: string; key: string }[] = [];
     for (const methods of groups.values()) {
-      const names = groupKeys(methods, context.index);
+      const keys = groupKeys(methods, context.index);
       methods.forEach((method, position) => {
-        const name = names[position];
-        if (name !== undefined) candidates.push({ member: method, name, key: memberKey(method) });
+        const key = keys[position];
+        if (key !== undefined) candidates.push({ member: method, name: `${method.overloadBase}_${key}`, key: memberKey(method) });
       });
     }
     if (candidates.length === 0) return result;
@@ -254,8 +245,11 @@ export class OverloadNaming {
     // The names the type carries today: a candidate equal to another member's
     // falls back (rule 4, "another member"); a member's own numbered name is
     // replaced by its candidate, and a key is never a bare number, so it
-    // never collides with it.
+    // never collides with it. The type's own name is taken too: Dart reads a
+    // member of that name as a constructor (RC2-005).
     const taken = new Set<string>();
+    const typeName = this.typeNames.get(declaration);
+    if (typeName !== undefined) taken.add(typeName);
     for (const member of membersOf(declaration)) {
       if (!isComputed(member)) taken.add(dartName(member));
     }
@@ -313,50 +307,74 @@ export class OverloadNaming {
     }
     return result;
   }
+}
 
-  /**
-   * The keyed names of one file's top-level function groups, against every
-   * top-level name the file emits. The groups mirror the semantic layer's:
-   * one group per FQN, every function facet of the symbol in it.
-   */
-  private computeTopLevelNames(file: string, context: JsEmitContext): Map<SymbolFacet, string> {
-    const result = new Map<SymbolFacet, string>();
-    const taken = new Set<string>();
-    const groups = new Map<string, { facet: SymbolFacet; declaration: IRFunction; emitted: boolean }[]>();
-    for (const [fqn, group] of context.index.symbols) {
-      if (sourceFileOfFQN(fqn) !== file) continue;
-      for (const symbol of group) {
-        for (const facet of symbol.facets) {
-          if (facet.emit) taken.add(context.index.dartNameOf(facet));
-          if (facet.ir.kind !== IRDeclKind.Function || facet.ir.overloadBase === undefined) continue;
-          const list = groups.get(fqn) ?? [];
-          list.push({ facet, declaration: facet.ir as IRFunction, emitted: facet.emit });
-          groups.set(fqn, list);
-        }
+/**
+ * The keyed names of every top-level function group of the program, against
+ * every top-level name its file emits, and the keys themselves. The groups
+ * mirror the semantic layer's: one group per FQN, every function facet of the
+ * symbol in it. `numbered` answers with the numbered names; the backend builds
+ * the index every library reads from the result, so the declaring library, its
+ * barrels and its aliases agree (RC2-002).
+ */
+export function keyedTopLevelNames(numbered: ProgramIndex): {
+  names: Map<SymbolFacet, string>;
+  keys: Map<SymbolFacet, string>;
+} {
+  const names = new Map<SymbolFacet, string>();
+  const keys = new Map<SymbolFacet, string>();
+  const candidatesByFile = new Map<string, { facet: SymbolFacet; name: string }[]>();
+  for (const [fqn, group] of numbered.symbols) {
+    const entries = group.flatMap((symbol) =>
+      symbol.facets.filter((facet) => facet.ir.kind === IRDeclKind.Function && facet.ir.overloadBase !== undefined),
+    );
+    if (entries.length === 0) continue;
+    groupKeys(entries.map((facet) => facet.ir as IRFunction), numbered).forEach((key, position) => {
+      const facet = entries[position];
+      if (key === undefined || !facet.emit) return;
+      keys.set(facet, key);
+      const name = `${facet.ir.overloadBase}_${key}`;
+      const file = sourceFileOfFQN(fqn);
+      const candidates = candidatesByFile.get(file) ?? [];
+      candidates.push({ facet, name: name.startsWith("_") ? publicSpelling(name) : name });
+      candidatesByFile.set(file, candidates);
+    });
+  }
+  if (candidatesByFile.size === 0) return { names, keys };
+
+  const takenByFile = new Map<string, Set<string>>();
+  for (const [fqn, group] of numbered.symbols) {
+    const file = sourceFileOfFQN(fqn);
+    if (!candidatesByFile.has(file)) continue;
+    const taken = takenByFile.get(file) ?? new Set<string>();
+    takenByFile.set(file, taken);
+    for (const symbol of group) {
+      for (const facet of symbol.facets) {
+        if (!facet.emit) continue;
+        const own = numbered.dartNameOf(facet);
+        taken.add(own);
+        for (const companion of generatedCompanionNames(facet, own)) taken.add(companion);
       }
     }
-    const candidates: { facet: SymbolFacet; name: string }[] = [];
-    for (const group of groups.values()) {
-      const names = groupKeys(group.map((entry) => entry.declaration), context.index);
-      group.forEach((entry, position) => {
-        if (!entry.emitted) return;
-        const name = names[position];
-        if (name === undefined) return;
-        // A leading-underscore top-level name would be Dart-private and
-        // unreachable from other libraries; the backend's public-name rewrite
-        // (`$name`, D-34) applies to a keyed name too.
-        candidates.push({ facet: entry.facet, name: name.startsWith("_") ? `$${name.slice(1)}` : name });
-      });
-    }
+  }
+  for (const [file, candidates] of candidatesByFile) {
+    const taken = takenByFile.get(file)!;
     const counts = new Map<string, number>();
     for (const candidate of candidates) counts.set(candidate.name, (counts.get(candidate.name) ?? 0) + 1);
-    for (const candidate of candidates) {
+    for (const { facet, name } of candidates) {
       // Every other top-level name of the file, and every other candidate
       // with the same name, makes the candidate fall back (rule 4).
-      if (taken.has(candidate.name)) continue;
-      if ((counts.get(candidate.name) ?? 0) > 1) continue;
-      result.set(candidate.facet, candidate.name);
+      if (!taken.has(name) && counts.get(name) === 1) names.set(facet, name);
     }
-    return result;
   }
+  return { names, keys };
+}
+
+/**
+ * A top-level name with a leading underscore, which Dart would make private to
+ * its library, as this output spells it: `$fn_1` for the overloads of `_fn`
+ * (HD-30).
+ */
+export function publicSpelling(hidden: string): string {
+  return `$${hidden.slice(1)}`;
 }

@@ -63,6 +63,12 @@ All notable changes to this project will be documented in this file.
   `./matter`) and a package whose typings are an ambient `declare module`
   (maplibre-gl's `gl-matrix`) are no longer reported; `import("…")` types and
   `import x = require("…")` are now checked too. Generated output is unchanged.
+- A library that re-exports a declaration exports everything written for it
+  (D-62): every overload under its real name, the type beside a value, and a
+  class's extension and statics. An explicit re-export wins over `export *`
+  under each of those names.
+- `package:js`: the overloads of an exported `_fn` are `JS$_fn_1`, `JS$_fn_2`.
+  They were `_fn_1`, `_fn_2`, which no other library could call.
 - An interface and a class of the same name are one Dart type with the members
   of both, following TypeScript's merging rule (I-20, D-60). pixi.js's
   `Container` and `Application` used to come out as two types each

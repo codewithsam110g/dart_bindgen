@@ -551,4 +551,16 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
     writeFileSync(join(root, "i20_run.cjs"), 'require("./i20_probe.js");\nrequire("./i20_out.js");\n');
     expect(run("node", ["i20_run.cjs"], root)).toBe(readFileSync(resolve("def_files/synthetic/i20/main.expected"), "utf8"));
   }, 600_000);
+
+  // HG-9 (RC2-001 to RC2-007, VFY-003): every name is read through a barrel, and the root's program calls a
+  // class that is both a named and the default export, whose `MyLib.MyLib` no runtime has.
+  test.each([["hg9", "hg9"], ["hg9_root", "hg9/root"]])("dart2js output binds what the runtime has through every export form: %s", (name, dir) => {
+    const source = `def_files/synthetic/${dir}`;
+    mkdirSync(join(root, "web"), { recursive: true });
+    copyFileSync(resolve(`${source}/main.dart`), join(root, "web", `${name}_main.dart`));
+    copyFileSync(resolve(`${source}/probe.js`), join(root, `${name}_probe.js`));
+    run("dart", ["compile", "js", "-o", `${name}_out.js`, `web/${name}_main.dart`], root);
+    writeFileSync(join(root, `${name}_run.cjs`), `require("./${name}_probe.js");\nrequire("./${name}_out.js");\n`);
+    expect(run("node", [`${name}_run.cjs`], root)).toBe(readFileSync(resolve(`${source}/main.expected`), "utf8"));
+  }, 600_000);
 });

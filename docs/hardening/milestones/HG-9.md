@@ -1,6 +1,6 @@
 # HG-9 brief: names, exports and merged types say what the runtime has
 
-**Status:** Approved (2026-12-25)
+**Status:** Done (2026-12-25, merged into `dev`)
 **Implementer:** Opus 5.6 at low effort, as its own thread.
 **Branch:** a worktree created from `dev` after this brief's commit. HG-9, HG-10 and HG-11 run at the same time.
 **Decisions:** D-11, D-14, D-34, D-50, D-57, D-58, D-59, D-60, **HD-30**.
@@ -46,5 +46,11 @@ None.
 3. The P6 list and the list of changed output files are in the report; 26 of 26 packages compile in both outputs.
 
 ## Planner rulings
+
+**2026-12-25, review of the report (Opus 5.6).** Accepted. Planner checks: the auditor's reproductions for all eight
+findings pass in both outputs; on the 26 packages no name left any `show` list, 138 were added, and none is listed that the
+file does not declare; the source of routing, merging and export lists read. Issue 1 confirmed: the barrel uses the
+declaring library's `$fn_1`. Extensions, statics and that name are D-62. Issue 2 is I-22, open and not blocking: no known
+typings have the shape. Issue 3 (a merge across an imported alias stays refused, with its diagnostic) follows from D-16.
 
 ## History
