@@ -35,6 +35,8 @@ down first.
 - **Models in this project** (set by the user, 2026-12-22): the planner is Opus 5.6; small to mid briefs go to
   Sonnet 5.6 at medium effort, big or hard ones to Opus 5.6 at low effort. The planner names the model and effort when
   spawning and in the brief's Implementer line. Another model only when the user asks for it.
+  The outside audit of `2.0.0` runs on Gemini 4 Neon at xhigh through Antigravity, with the `audit` skill, and a fresh
+  session of it runs `audit-verify`.
 - **Outside auditor and architect** (Codex): audits into the git-ignored `/audit/` (taken in with
   `/d3-audit intake`), design dossiers into the git-ignored `/dossier/`. It may also make small standalone changes when
   the user asks (its `$d3-change` follows this file), never while an implementer round is open.
