@@ -95,7 +95,7 @@ without a further outside audit.
 | HG-9 | `2.0.0` names, exports and merging, both outputs (high: RC2-001, RC2-002, RC2-007) | RC2-001 to RC2-007, RC2-018, VFY-003 | HD-30, D-62 | Done 2026-12-25 — [brief](milestones/HG-9.md) |
 | HG-10 | `2.0.0` `package:js` backend | RC2-010, RC2-011, RC2-012, RC2-014, RC2-015, RC2-016 | D-63 | Done 2026-12-25 — [brief](milestones/HG-10.md) |
 | HG-11 | `2.0.0` watch mode, API paths, inferred types, dependencies, docs and tests (high: RC2-009) | RC2-008, RC2-009, RC2-013, RC2-017, RC2-019 to RC2-024, VFY-004 | HD-30, D-64 | Done 2026-12-25 — [brief](milestones/HG-11.md) |
-| HG-12 | `2.0.0` last fixes, from the closing audit: barrel names, watch under symlinks, small gaps | CL5-001 to CL5-010 | D-65, D-66 | Done 2026-12-25 — [brief](milestones/HG-12.md) |
+| HG-12 | `2.0.0` last fixes, from the closing audit: barrel names, watch under symlinks, small gaps | CL5-001 to CL5-010, VFY-005 | D-65, D-66 | Done 2026-12-25 — [brief](milestones/HG-12.md) |
 
 Duplicates (`CA-10`, `DAR-004`, `DAR-012`, `DAR-014`, `DAR-018`, `DAR-019`, `DAR-020`, `DAR-022`) close with their twin
 in the same brief. `CA-33` was fixed at D3 adoption. Briefs are written one at a time with `/d3-brief HG-N`.

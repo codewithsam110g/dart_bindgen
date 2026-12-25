@@ -80,6 +80,8 @@ All notable changes to this project will be documented in this file.
 - In watch mode, a linked folder or a folder of imported files that is removed,
   put back, moved or edited is noticed wherever it is, also when the project
   itself is opened through a link.
+- `-w` no longer ends with an error on Linux with Node 22 when a folder is
+  removed while it is being read, as `pnpm install` does.
 - Watch output equals a cold build after an edit that changes a type taken from
   another value, in the same file or through imports, and after a linked package
   is removed, put back or points somewhere else (D-64), on Linux with Node 22 too.

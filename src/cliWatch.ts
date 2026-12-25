@@ -79,7 +79,19 @@ export async function runWatch(files: string[], options: CliOptions): Promise<vo
     ) return;
     queue(changedPath);
   };
-  watch(root, { recursive: true }, changedUnder(root));
+  // A watcher reports a directory that vanished while it was being read, as a
+  // package manager's temporary ones do, by an `error` event, and one nobody
+  // listens to ends the process. It is a change like any other when the program
+  // read something there. What cannot be watched for another reason is said.
+  const watched = (directory: string, recursive = false) =>
+    watch(directory, { recursive }, changedUnder(directory)).on("error", (error: NodeJS.ErrnoException) => {
+      const place = error.path ?? directory;
+      // Windows says EPERM of a watched directory that was removed.
+      const vanished = ["ENOENT", "ENOTDIR", "EPERM"].includes(error.code ?? "") && !existsSync(place);
+      if (!vanished) console.error(`Not watched for changes: ${place} (${error.message})`);
+      else if (session.readsThrough(place)) queue(place);
+    });
+  watched(root, true);
   // What that watch does not report is watched through its own directory: a
   // file the program imports from outside the inputs' directory (RS-25), or
   // through a link that leads out of it, and a link in such a place. Linux has
@@ -128,7 +140,7 @@ export async function runWatch(files: string[], options: CliOptions): Promise<vo
       watchers.delete(directory);
       if (identity === undefined) continue;
       try {
-        watchers.set(directory, { identity, watcher: watch(directory, changedUnder(directory)) });
+        watchers.set(directory, { identity, watcher: watched(directory) });
       } catch {
         // It vanished meanwhile: the next build looks again.
         continue;

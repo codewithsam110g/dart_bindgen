@@ -395,6 +395,16 @@ describe("watch mode reports like a one-shot run", () => {
     }
   }
 
+  /** Ends the process, and fails if it had ended by itself: `-w` runs until it is stopped. */
+  async function stop(child: ChildProcess): Promise<void> {
+    const ended = child.exitCode ?? child.signalCode;
+    if (ended === null) {
+      child.kill("SIGTERM");
+      await new Promise((done) => child.once("exit", done));
+    }
+    expect(ended, "the watching process ended by itself").toBeNull();
+  }
+
   test("warnings, link failures and syntax errors appear on the first build and after edits", async () => {
     const root = await project({ "t.d.ts": MISSING });
     const oneShot = run(root, "-d", "t.d.ts", "-o", "oneshot");
@@ -424,8 +434,7 @@ describe("watch mode reports like a one-shot run", () => {
       expect(stderr).toMatch(/t\.d\.ts:1:\d+ TS1005 /);
       await until(() => stdout.includes("generation error(s); nothing written"), "the failed-build status");
     } finally {
-      child.kill("SIGTERM");
-      await new Promise((done) => child.once("exit", done));
+      await stop(child);
     }
   }, 90_000);
 
@@ -465,8 +474,7 @@ describe("watch mode reports like a one-shot run", () => {
         "a.dart importing c.dart",
       );
     } finally {
-      child.kill("SIGTERM");
-      await new Promise((done) => child.once("exit", done));
+      await stop(child);
     }
   }, 90_000);
 
@@ -501,8 +509,7 @@ describe("watch mode reports like a one-shot run", () => {
       await rm(join(root, "proj/node_modules/pkg"));
       await until(mainHas("typedef Dep"), "main.dart without the package, after the reinstall");
     } finally {
-      child.kill("SIGTERM");
-      await new Promise((done) => child.once("exit", done));
+      await stop(child);
     }
   }, 90_000);
 
@@ -566,8 +573,39 @@ describe("watch mode reports like a one-shot run", () => {
       await step("and back", "get x", () => rename(join(root, "away"), join(root, "proj/sub")));
       await step("the plain folder is removed", "typedef Plain", () => rm(join(root, "proj/sub"), { recursive: true }));
     } finally {
-      child.kill("SIGTERM");
-      await new Promise((done) => child.once("exit", done));
+      await stop(child);
+    }
+  }, 90_000);
+
+  // A package manager makes folders and removes them at once. Node 22 on Linux reports one that vanishes while it is
+  // being read as a watcher error, which ended the process.
+  test("folders that appear and vanish do not end the watch", async () => {
+    const root = await project({ "proj/main.d.ts": "export declare const a: number;\n", "proj/node_modules/.keep": "" });
+    let stdout = "";
+    const child: ChildProcess = spawn(process.execPath, [cli, "-d", "proj/main.d.ts", "-o", "watched", "-w"], { cwd: root });
+    child.stdout!.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+    try {
+      await until(() => stdout.includes("Watching"), "the initial build");
+      const churn = `
+        const { mkdirSync, rmSync, writeFileSync } = require("fs");
+        for (const end = Date.now() + 2500, i = { n: 0 }; Date.now() < end; i.n++) {
+          const folder = process.argv[1] + "/tmp_" + process.pid + "_" + (i.n % 7);
+          mkdirSync(folder + "/a/b/c", { recursive: true });
+          writeFileSync(folder + "/a/b/x.txt", "");
+          rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
+        }`;
+      await Promise.all(
+        [0, 1, 2].map(
+          () => new Promise((done) => spawn(process.execPath, ["-e", churn, join(root, "proj/node_modules")]).once("exit", done)),
+        ),
+      );
+      await writeFile(join(root, "proj/main.d.ts"), "export declare const edited: string;\n");
+      await until(
+        async () => (await readFile(join(root, "watched/main.dart"), "utf8")).includes("edited"),
+        "the edit after the churn",
+      );
+    } finally {
+      await stop(child);
     }
   }, 90_000);
 });
