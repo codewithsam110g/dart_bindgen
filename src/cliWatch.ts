@@ -54,8 +54,7 @@ export async function runWatch(files: string[], options: CliOptions): Promise<vo
     running = running.then(async () => {
       try {
         report(`Rebuilt (${changed.map((file) => path.relative(process.cwd(), file)).join(", ")})`, await session.build(changed));
-        watchImports();
-        watchLinks();
+        watchDirectories();
       } catch (error) {
         console.error("Rebuild failed:", error instanceof Error ? error.message : error);
       }
@@ -66,72 +65,81 @@ export async function runWatch(files: string[], options: CliOptions): Promise<vo
     clearTimeout(timer);
     timer = setTimeout(flush, 25);
   };
-  // Every link inside the inputs' directory a build has read through.
-  const linked = new Set<string>();
   const changedUnder = (directory: string) => (_: unknown, fileName: string | Buffer | null) => {
     // `.ts`, `.mts` and `.cts`: declaration inputs and the files they import.
     if (!fileName) return;
     const changedPath = path.resolve(directory, fileName.toString());
-    // Or a package installed, linked or removed: reported as its directory or
-    // link alone.
+    // Or a package, a linked folder or a folder of imported files that was
+    // removed, put back or linked elsewhere: reported as its directory or link
+    // alone.
     if (
       !/\.[cm]?ts$/.test(changedPath) &&
       !/(^|[\\/])node_modules([\\/]|$)/.test(fileName.toString()) &&
-      !linked.has(changedPath) &&
       !session.readsThrough(changedPath)
     ) return;
     queue(changedPath);
   };
   watch(root, { recursive: true }, changedUnder(root));
-  // A file the program imports from outside the inputs' directory (not from
-  // `node_modules`) is watched through its own directory (RS-25).
-  const outside = new Map<string, ReturnType<typeof watch>>();
-  const watchImports = () => {
-    for (const file of session.sourceFiles()) {
-      const directory = path.dirname(path.resolve(file));
-      if (isInside(root, directory) || outside.has(directory)) continue;
-      try {
-        outside.set(directory, watch(directory, changedUnder(directory)));
-      } catch {
-        // A directory that vanished: the next build no longer reads from it.
-      }
+  // What that watch does not report is watched through its own directory: a
+  // file the program imports from outside the inputs' directory (RS-25), or
+  // through a link that leads out of it, and a link in such a place. Linux has
+  // no recursive watch, and Node 22's own does not report that a link was
+  // removed or put back, so there every directory on the way to a file or a
+  // link is watched. A directory that was removed and made again, or a link to
+  // it that leads elsewhere, needs a new watcher.
+  const watchers = new Map<string, { identity: string; watcher: ReturnType<typeof watch> }>();
+  const realRoot = realpathSync(root);
+  const reportsLinks = process.platform === "darwin" || process.platform === "win32";
+  const isCovered = (directory: string): boolean => {
+    try {
+      return isInside(realRoot, realpathSync(directory));
+    } catch {
+      return false;
     }
   };
-  // Linux has no recursive watch, and Node 22's own does not report that a link
-  // was removed or put back, so there each link's directory is watched too. A
-  // directory that was removed and made again needs a new watcher, and a link
-  // that changed before its watcher existed is queued.
-  const linkDirectories = new Map<string, { identity: string; watcher: ReturnType<typeof watch> }>();
-  const realRoot = realpathSync(root);
-  const watchLinks = () => {
+  // Links stay in the list once seen: one that is gone may be put back. A link
+  // the inputs' directory itself is reached through is not among them.
+  const links = new Set<string>();
+  const watchDirectories = () => {
     const current = new Set(session.linkPaths().map((link) => path.resolve(link)));
-    for (const link of current) {
-      const directory = path.dirname(link);
-      if (isInside(root, directory) || isInside(realRoot, directory)) linked.add(link);
+    for (const link of current) if (!isInside(link, root) && !isInside(link, realRoot)) links.add(link);
+    const directories = new Set<string>();
+    for (const file of session.sourceFiles()) {
+      let directory = path.dirname(path.resolve(file));
+      if (!isCovered(directory)) directories.add(directory);
+      // A folder that leaves or returns is seen from the one it is in.
+      if (reportsLinks) continue;
+      while ((isInside(root, directory) || isInside(realRoot, directory)) && !directories.has(directory)) {
+        directories.add(directory);
+        directory = path.dirname(directory);
+      }
     }
-    if (process.platform === "darwin" || process.platform === "win32") return;
-    for (const directory of new Set([...linked].map((link) => path.dirname(link)))) {
+    for (const link of links) {
+      const directory = path.dirname(link);
+      if (!reportsLinks || !isCovered(directory)) directories.add(directory);
+    }
+    for (const directory of new Set([...directories, ...watchers.keys()])) {
       const stats = statSync(directory, { throwIfNoEntry: false });
       // An inode number alone may be given to the next directory made.
       const identity = stats && `${stats.ino}:${stats.birthtimeMs}`;
-      const held = linkDirectories.get(directory);
+      const held = watchers.get(directory);
       if (held?.identity === identity) continue;
       held?.watcher.close();
-      linkDirectories.delete(directory);
+      watchers.delete(directory);
       if (identity === undefined) continue;
       try {
-        linkDirectories.set(directory, { identity, watcher: watch(directory, changedUnder(directory)) });
+        watchers.set(directory, { identity, watcher: watch(directory, changedUnder(directory)) });
       } catch {
         // It vanished meanwhile: the next build looks again.
         continue;
       }
-      for (const link of linked) {
+      // A link that changed before its watcher existed is queued.
+      for (const link of links) {
         if (path.dirname(link) === directory && existsSync(link) !== current.has(link)) queue(link);
       }
     }
   };
-  watchImports();
-  watchLinks();
+  watchDirectories();
   console.log(`Watching ${path.relative(process.cwd(), root) || "."} for changes (Ctrl+C to stop)`);
   await new Promise(() => undefined);
 }

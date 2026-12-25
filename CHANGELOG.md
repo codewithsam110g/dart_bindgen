@@ -67,6 +67,19 @@ All notable changes to this project will be documented in this file.
   (D-62): every overload under its real name, the type beside a value, and a
   class's extension and statics. An explicit re-export wins over `export *`
   under each of those names.
+- A library's exports match TypeScript's (D-65, D-66). The names made up for
+  overloads (`g_1`, `listen_click`) no longer hide an exported name; the overload
+  takes the next free one (`g_1_2`). A name that is not exported, or that two
+  `export *` disagree on, no longer hides one that is: pixi.js gets `System` and
+  `MaskMode` back. `export { fn, fn_1 }` keeps both, and `export default` and
+  `export =` of a namespace re-export its members.
+- `toString()` beside a member really named `JS$toString`, and a static
+  `toString` below an inherited one, compile in `dart:js_interop` output. The
+  halves of a class and an interface merge as in TypeScript when they write an
+  optional, nullable or read-only type differently.
+- In watch mode, a linked folder or a folder of imported files that is removed,
+  put back, moved or edited is noticed wherever it is, also when the project
+  itself is opened through a link.
 - Watch output equals a cold build after an edit that changes a type taken from
   another value, in the same file or through imports, and after a linked package
   is removed, put back or points somewhere else (D-64), on Linux with Node 22 too.

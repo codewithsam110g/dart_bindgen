@@ -1,0 +1,30 @@
+listen_click()
+on click
+on hover
+g_1()
+f 1
+f two
+on click
+h_1()
+h 1
+h two
+constant fn_1
+fn 1
+fn two
+other()
+pick one
+other()
+sum two
+NS.foo
+NS.bar two
+NS.Inner.deep
+both
+below
+2
+a Named
+class Kind
+3
+opt
+null
+text
+foo()

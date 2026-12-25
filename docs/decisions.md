@@ -50,7 +50,7 @@ ID, when a brief cites an entry.
 | D-29 | **`docs/history/legacy/` is an exhibit**: not built, not type-checked, not cleaned up. | 2026-11-05 |
 | D-31 | **js_facade_gen parity is a floor, not the goal**: type safety and better DX over `dynamic`; every departure is recorded (refined by D-44). | 2026-11-05 |
 | D-33 | **Who implements is chosen per piece of work**: the planner does small work itself, an implementer takes brief-sized work; same rules either way. | 2026-11-23 |
-| D-34 | **The `dart:js_interop` backend**: `--target js_interop` emits extension types over `dart:js_interop` and `package:web` from the same IR and names as package:js output (`JS$toString` for `Object` members, `$name` for leading-`_` exports). | 2026-12-13 |
+| D-34 | **The `dart:js_interop` backend**: `--target js_interop` emits extension types over `dart:js_interop` and `package:web` from the same IR and names as package:js output (`JS$toString` for `Object` members, `JS$_name` for leading-`_` exports, `$name_1` for their overloads, HD-30). | 2026-12-13 |
 | D-35 | **js_interop output on real packages**: bounds become `JSAny?`; heritage Dart forbids is left out with a diagnostic; partner setters; strict import prefixes; primitive-only conversion. | 2026-12-13 |
 | D-36 | **Release order and `1.1.0` versioning**: `1.0.0` ships `package:js` first; `--target js_interop` is strictly additive and ships next as `1.1.0` (refines D-07, D-30). | 2026-12-13 |
 | D-37 | **Branches**: `dev` is the working branch; `main` holds only released code and moves only through a release pull request from `dev` (supersedes D-18). | 2026-12-19 |
@@ -70,7 +70,7 @@ ID, when a brief cites an entry.
 | v2 | D-06, D-34, D-35, D-50, D-57 |
 | pipeline | D-19, D-51, D-53, D-60, D-64 |
 | symbols | D-21 |
-| emitter | D-23, D-24, D-25, D-26, D-48, D-49, D-58, D-59, D-62, D-63, D-65 |
+| emitter | D-23, D-24, D-25, D-26, D-48, D-49, D-58, D-59, D-62, D-63, D-65, D-66 |
 | release | D-30, D-36 |
 | toolchain | D-32 |
 | site | D-39, D-46, D-47, D-52, D-54, D-55, D-56 |

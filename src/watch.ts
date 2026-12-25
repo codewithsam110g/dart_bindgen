@@ -24,9 +24,9 @@
  * compiler state (task 4.11). Its output is identical to a fresh
  * `Transpiler.render()` (`test/watch.test.ts`).
  */
-import { existsSync, lstatSync, statSync } from "fs";
+import { existsSync, lstatSync, readlinkSync, statSync } from "fs";
 import { mkdir, rm, writeFile } from "fs/promises";
-import { dirname, join, resolve } from "path";
+import { basename, dirname, join, resolve } from "path";
 import { createNodeFileSystem, toCorePath } from "./api/node";
 import { ResolvedModuleExport } from "@/symbol/exports";
 import { linkModuleExports, ModuleExportRecord, ModuleExportTable } from "@/symbol/exports";
@@ -156,6 +156,12 @@ export class WatchSession {
   private built = false;
   /** Every path that resolved through a symbolic link, with where it led. */
   private readonly links = new Map<string, string>();
+  /** The links themselves the last build read through, with where each led (`linkPaths`). */
+  private linkTargets = new Map<string, string>();
+  /** The live files whose own path passes a link, by the real path an edit may be reported under. */
+  private readonly readThroughLink = new Map<string, string[]>();
+  /** Every file and link the session has read or read through: one that is gone may come back. */
+  private readonly known = new Set<string>();
   private readonly realpath: (path: string) => string;
 
   constructor(options: WatchSessionOptions) {
@@ -191,9 +197,15 @@ export class WatchSession {
     // Resolution: refresh changed files in the long-lived project. The
     // project knows files by their canonical identity (I-09), so a changed
     // file is canonicalized before it is looked up, whatever the caller
-    // spelled it with.
+    // spelled it with. A file a relative import reaches through a link is the
+    // exception: the compiler knows it by the path through the link.
     const changedFiles = changed
-      ? new Set([...changed].map((file) => this.run.canonicalOf(resolve(file))))
+      ? new Set(
+          [...changed].flatMap((file) => {
+            const canonical = this.run.canonicalOf(resolve(file));
+            return [canonical, ...(this.readThroughLink.get(canonical) ?? [])];
+          }),
+        )
       : undefined;
     let resolutionsChanged = false;
     if (this.built) resolutionsChanged = this.refresh(changedFiles ?? new Set());
@@ -205,6 +217,13 @@ export class WatchSession {
       this.liveFiles.size !== live.size ||
       [...live].some((file) => !this.liveFiles!.has(file));
     this.liveFiles = live;
+    this.linkTargets = new Map(this.findLinks().map((link) => [link, this.realpath(link)]));
+    for (const path of [...live, ...this.links.keys(), ...this.linkTargets.keys()]) this.known.add(path);
+    this.readThroughLink.clear();
+    for (const file of this.linkTargets.size > 0 ? live : []) {
+      const real = this.realpath(file);
+      if (real !== file) this.readThroughLink.set(real, [...(this.readThroughLink.get(real) ?? []), file]);
+    }
     const seeds = this.seedFiles(changedFiles, live, fileSetChanged);
     const unchanged = fileSetChanged
       ? undefined
@@ -497,7 +516,7 @@ export class WatchSession {
    * gone without being named (its folder was removed) is added to `changed`.
    */
   private refresh(changed: Set<string>): boolean {
-    const moved = [...this.links].some(([link, target]) => this.realpath(link) !== target);
+    const moved = [...this.links, ...this.linkTargets].some(([link, target]) => this.realpath(link) !== target);
     if (moved || [...changed].some((file) => statSync(file, { throwIfNoEntry: false })?.isDirectory())) {
       this.restart();
       return true;
@@ -569,12 +588,21 @@ export class WatchSession {
 
   /**
    * Whether creating or removing the directory or link at `path` can change the
-   * output: it holds, or is, something the program was read through.
+   * output: it holds, or is, something the program was read through. `path` may
+   * pass a link itself (a project opened as `/tmp/x`, which is `/private/tmp/x`),
+   * where the session knows its files by their real path (D-51).
    */
   public readsThrough(path: string): boolean {
-    const target = toCorePath(resolve(path));
-    const under = (file: string) => file === target || file.startsWith(`${target}/`);
-    return [...this.links.keys()].some(under) || [...(this.liveFiles ?? [])].some(under);
+    const written = toCorePath(resolve(path));
+    const real = this.realPlaceOf(written);
+    return [...this.known].some((file) =>
+      [written, real].some((target) => file === target || file.startsWith(`${target}/`)),
+    );
+  }
+
+  /** Where a file or link is, with the links on the way to it resolved: what a link leads to is not the link. */
+  private realPlaceOf(path: string): string {
+    return toCorePath(join(this.realpath(toCorePath(dirname(path))), basename(path)));
   }
 
   /**
@@ -582,14 +610,29 @@ export class WatchSession {
    * itself (`node_modules/pkg`, not a file below it).
    */
   public linkPaths(): string[] {
+    return [...this.linkTargets.keys()];
+  }
+
+  /**
+   * Every link on the way to a file the program holds: in the path the file was
+   * asked for under, in its own (the compiler resolves no link in a relative
+   * import, so nothing else tells of `./vendor/pkg`), and in what a link found
+   * so leads to.
+   */
+  private findLinks(): string[] {
     const seen = new Set<string>();
     const found: string[] = [];
-    for (const file of this.links.keys()) {
-      for (let path = file; !seen.has(path); path = dirname(path)) {
+    const visit = (start: string): void => {
+      for (let path = start; !seen.has(path); path = toCorePath(dirname(path))) {
         seen.add(path);
-        if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) found.push(path);
+        if (!lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) continue;
+        found.push(path);
+        const target = toCorePath(resolve(this.realpath(toCorePath(dirname(path))), readlinkSync(path)));
+        visit(target);
+        visit(this.realPlaceOf(target));
       }
-    }
+    };
+    for (const file of [...this.links.keys(), ...(this.liveFiles ?? [])]) visit(file);
     return found.sort();
   }
 

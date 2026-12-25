@@ -130,6 +130,11 @@ export const FIXTURE_SETS: Record<string, string[]> = {
   // bounds, a class cycle and a barrel's own notes; see def_files/synthetic/hg10/README.md.
   hg10: ["overrides", "arguments", "kinds", "cycle"].map((name) => `def_files/synthetic/hg10/${name}.d.ts`),
   hg10_barrel: ["a", "index"].map((name) => `def_files/synthetic/hg10/barrel/${name}.d.ts`),
+  // HG-12 (CL5-001 to 004, 006 to 008): made-up names beside exported ones, exported namespaces, `toString` beside
+  // `JS$toString`, halves that merge, and heritage below a renamed member; see def_files/synthetic/hg12/README.md.
+  hg12: ["a", "b", "over-star", "two-stars", "unrenamed", "alias", "ns", "ns-default", "ns-equals", "object-names", "merge", "heritage"].map(
+    (name) => `def_files/synthetic/hg12/${name}.d.ts`,
+  ),
 };
 
 /**

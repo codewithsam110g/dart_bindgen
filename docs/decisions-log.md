@@ -543,9 +543,17 @@ D-05–D-15 is in [history/plan-s0-s6.md](history/plan-s0-s6.md).
 - **Ref:** [HG-11](hardening/milestones/HG-11.md), `src/watch.ts`, `statementReadsChecker` in `src/engine/phase/symbolGeneration.ts`
 
 ### D-65: A made-up name gives way to an exported one
-- **Status:** Accepted
+- **Status:** Refined by D-66
 - **Scope:** area: emitter
 - **Date:** 2026-12-25
 - **Decision:** **Refines D-57, D-59 and D-62.** Some Dart names are made up, because TypeScript has one name where Dart needs several: a numbered overload (`g_1`), a literal-keyed one (`listen_click`), either of them under an export's new name. (1) A made-up name never takes a name the library exports in TypeScript, whether it declares it, lists it or gets it through `export *`. A literal key that clashes falls back to its number, and a number that clashes gets the next free suffix, as it does inside one file. (2) A declaration that is re-exported without a new name keeps the names its own library wrote (`fn_1_2`), whatever they are. (3) An explicit export of a name hides everything a star brings for that TypeScript name, however the other library spells its overloads. Both outputs. It overrides D-48 rule 11 for a library where 1.1.1 hid an exported name behind a made-up one; none of the 26 real packages has such a library.
 - **Why:** the export lists compared Dart spellings, so a real export disappeared without a diagnostic, or a name was bound to another function (CL5-001, CL5-002, CL5-008). Turned down: a diagnostic in place of the name (the export would still be missing), and settling this after `2.0.0` (it would rename public bindings).
 - **Ref:** [HG-12](hardening/milestones/HG-12.md), [audit 05](hardening/audits/05-closing-01ceeb2/README.md)
+
+### D-66: What a library's `export *` hides is read from TypeScript's export tables
+- **Status:** Accepted
+- **Scope:** area: emitter
+- **Date:** 2026-12-25
+- **Decision:** **Refines D-65.** Every Dart name a star brings is followed to its declaration and the TypeScript name it is written under, and that pair is looked up in what the module exports. (1) A pair the module exports is visible, and wins its Dart name against anything that is not. (2) A name the star's target exports and this module does not, because it declares or lists another one or because two stars disagree, is hidden under every spelling. (3) Anything else stays visible: an unexported type a signature uses, a namespace's member (an explicit export does not hide those). An unexported value gives its Dart name to an exported declaration; an unexported type keeps it. D-65 point 2 is for overloads: another declaration that its library had to rename keeps its TypeScript name in an export list. A list that names something ambiguous gets the first star's declaration, as in the checker.
+- **Why:** `hide` lists were built from spellings and from lists of special cases; in random programs checked against TypeScript one in three lost an exported name. pixi.js gets `System` and `MaskMode` back; nothing else in the 26 packages changes. Turned down: letting an unexported type give way too (it would rename a type maplibre-gl's signatures show, I-25).
+- **Ref:** [HG-12](hardening/milestones/HG-12.md), `resolveExports` in `src/engine/emitter/packagejs/index.ts`, `test/decl/export-names.test.ts`

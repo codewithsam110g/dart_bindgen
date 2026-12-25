@@ -17,8 +17,8 @@ one instead. `D-01`–`D-07` and `I-01`–`I-15` also exist as pre-D3 **finding*
 on `main` and published on npm. S0–S6, HG-1–HG-8, the perf/profile pass, and release audit `03-release-62f9beb` + fix
 round are complete. In progress: `2.0.0`, not yet published. Its briefs are done (`API-1`–`API-3`: public API,
 generated-name rename, `js_interop` default, D-40, D-42, D-43; `PJS`: `package:js` output that compiles, D-44, D-48,
-D-49; `I-04`, `I-08`, `I-09`, `I-10`, `I-11`, `I-20`, `STR`, `WIN`, `WFX`, `OVL`, `EXP`); release audit 04 is being
-fixed (`HG-9`–`HG-11`), then a closing audit. Then `API-W` (`2.1.0` watch session API), `L1` and `L2`. Status:
+D-49; `I-04`, `I-08`, `I-09`, `I-10`, `I-11`, `I-20`, `STR`, `WIN`, `WFX`, `OVL`, `EXP`); release audit 04
+and its closing audit 05 are fixed (`HG-9`–`HG-12`), and what is left is to publish it. Then `API-W` (`2.1.0` watch session API), `L1` and `L2`. Status:
 `docs/roadmap.md`; register: `docs/hardening/findings.md`. Do not re-derive findings from scratch; a new defect gets a
 new ID in the register, not only a mention in chat.
 
@@ -58,7 +58,7 @@ pnpm test                           # one-shot suite (test:run is the same)
 pnpm test:watch                     # watch mode
 pnpm test:ui                        # browser UI at localhost:51204/__vitest__/ (accepts CLI filters: `pnpm test:ui type`)
 pnpm test:update                    # accept snapshot changes (vitest run -u) — inspect Dart diffs first
-pnpm test:stress                    # opt-in full 1,790-file corpus in both targets, ~4 min (runs on Windows too, tools/tier.mjs)
+pnpm test:stress                    # opt-in full 1,802-file corpus in both targets, ~4 min (runs on Windows too, tools/tier.mjs)
 pnpm test:dart                      # dart analyze + dart2js + dart2wasm probes, both targets (needs Dart)
 pnpm test:dart:jsinterop            # dart:js_interop Dart gate alone (needs Dart)
 pnpm test:e2e                       # generated bindings run against real h3-js/three/leaflet, both targets (needs Dart)

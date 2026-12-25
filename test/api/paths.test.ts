@@ -141,7 +141,14 @@ describe("rare path shapes", () => {
     ["    ↳ candidates: C:/a b/x.d.ts, C:/c d/y.d.mts", "    ↳ candidates: C:\\a b\\x.d.ts, C:\\c d\\y.d.mts"],
     ["    ↳ from: //srv/share/a b/x.d.cts", "    ↳ from: \\\\srv\\share\\a b\\x.d.cts"],
     ["  [path] ../lib/x.d.ts", "  [path] ../lib/x.d.ts"],
-    ['see /// <reference path="./a"> and a / b', 'see /// <reference path="./a"> and a / b'],
+    ['see /// <reference path="./a" /> and a / b', 'see /// <reference path="./a" /> and a / b'],
+    ['/// <reference types="./a" /> in C:/Program Files/my app/a.d.ts', '/// <reference types="./a" /> in C:\\Program Files\\my app\\a.d.ts'],
+    ['/// <reference types="./a"/> in //srv/a b/c', '/// <reference types="./a"/> in \\\\srv\\a b\\c'],
+    ['Error in "C:/Program Files/my app/a.d.ts"', 'Error in "C:\\Program Files\\my app\\a.d.ts"'],
+    ["Error in 'D:/it is/my app' and \"//srv/share/a b\": gone", "Error in 'D:\\it is\\my app' and \"\\\\srv\\share\\a b\": gone"],
+    ["Processing 1 files to C:/Program Files/my out", "Processing 1 files to C:\\Program Files\\my out"],
+    ["wrote C:/Program Files/my out: 3 files (a/b)", "wrote C:\\Program Files\\my out: 3 files (a/b)"],
+    ['import "/abs/x" from "./y/z"', 'import "/abs/x" from "./y/z"'],
   ])("shows the paths of %j natively", (line, shown) => {
     expect(nativePathsInLine(line, "win32")).toBe(shown);
     expect(nativePathsInLine(line, "linux")).toBe(line);

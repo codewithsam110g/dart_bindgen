@@ -1619,6 +1619,106 @@ declare namespace AppDep {
     );
   }, timeout(60_000));
 
+  /**
+   * What a relative import passes on the way: the compiler resolves no link there, so the session looks for them
+   * itself. On Linux with Node 22 only `linkPaths()` tells the CLI which directories to watch, so a link it misses is
+   * one whose removal nobody sees; the first expectation fails on any system.
+   */
+  test.skipIf(symlinkReason !== undefined).each([
+    ["the package", "proj/vendor/pkg", "./vendor/pkg", undefined],
+    ["the folder above it", "proj/vendor", "./vendor/index", undefined],
+    ["a link the link leads to", "proj/links/pkg", "./vendor/pkg", "proj/vendor/pkg"],
+  ])("a link in a relative import is known, watched for and read again: %s", async (name, link, specifier, through) => {
+    const root = mkdtempSync(join(realpathSync(tmpdir()), "dartify-differential-relative-link-"));
+    roots.push(root);
+    const write = (file: string, text: string) => {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), text);
+    };
+    write("store/one/index.d.ts", LINKED["store/one/index.d.ts"]);
+    write("store/two/index.d.ts", LINKED["store/two/index.d.ts"]);
+    write("proj/main.d.ts", `import { Dep } from "${specifier}";\nexport declare const d: Dep;\n`);
+    const lead = (target: string) => {
+      mkdirSync(dirname(join(root, link)), { recursive: true });
+      symlinkSync(join(root, target), join(root, link));
+    };
+    lead("store/one");
+    if (through) {
+      mkdirSync(dirname(join(root, through)), { recursive: true });
+      symlinkSync(join(root, link), join(root, through));
+    }
+    // The project as it is, and opened through a link of its own.
+    symlinkSync(root, `${root}-opened`);
+    roots.push(`${root}-opened`);
+    for (const opened of [root, `${root}-opened`]) {
+      const files = [join(opened, "proj/main.d.ts")];
+      const outDir = join(root, "out");
+      const session = new WatchSession({ files, outDir });
+      const step = async (what: string, changed: string, text: string) => {
+        const build = await session.build([join(opened, changed)]);
+        await expectEquivalent(build, files, outDir, `${name}, ${what}`);
+        expect([...build.files.values()].map((file) => file.content).join("\n"), what).toContain(text);
+      };
+      await session.build();
+      expect(session.linkPaths()).toContain(join(root, link));
+      if (through) expect(session.linkPaths()).toContain(join(root, through));
+      expect(session.readsThrough(join(opened, link))).toBe(true);
+      expect(session.readsThrough(join(opened, "proj/other"))).toBe(false);
+      unlinkSync(join(root, link));
+      await step("removed", link, "typedef Dep");
+      expect(session.readsThrough(join(opened, link))).toBe(true);
+      lead("store/one");
+      await step("put back", link, "get one");
+      write("store/one/index.d.ts", "export interface Dep { edited: number; }\n");
+      await step("edited where it is", "store/one/index.d.ts", "get edited");
+      write("store/one/index.d.ts", LINKED["store/one/index.d.ts"]);
+      unlinkSync(join(root, link));
+      lead("store/two");
+      await step("leading elsewhere", link, "get two");
+      unlinkSync(join(root, link));
+      lead("store/one");
+    }
+  }, timeout(60_000));
+
+  /** Names made up for overloads give way to what other files export (D-65), so a file is rendered again for them. */
+  test("an overload's name follows what the libraries beside it export", async () => {
+    const overloads = 'export declare function g(e: "x"): void;\nexport declare function g(e: "y"): void;\n';
+    const b = (names: string) => `${names.split(" ").map((name) => `export declare function ${name}(): void;`).join("\n")}\n`;
+    await runLeaveJoin(
+      "made-up names",
+      { "a.d.ts": overloads, "b.d.ts": b("other"), "index.d.ts": 'export * from "./a";\nexport * from "./b";\n' },
+      ["a.d.ts", "b.d.ts", "index.d.ts"],
+      [
+        { name: "the literal name is exported", write: { "b.d.ts": b("g_x") }, changed: ["b.d.ts"], check: (dart) => expect(dart).toContain("void g_1(") },
+        { name: "and the number too", write: { "b.d.ts": b("g_x g_1") }, changed: ["b.d.ts"], check: (dart) => expect(dart).toContain("void g_1_2(") },
+        { name: "neither", write: { "b.d.ts": b("other") }, changed: ["b.d.ts"], check: (dart) => expect(dart).toContain("void g_x(") },
+        {
+          name: "the barrel lists the name itself",
+          write: { "index.d.ts": 'export * from "./b";\nexport { g, g as h } from "./a";\nexport declare function g_y(): void;\nexport declare function h_x(): void;\n' },
+          changed: ["index.d.ts"],
+          check: (dart) => {
+            expect(dart).toContain("export 'a.dart' show g_2, g_x;");
+            expect(dart).toContain("void h_1(");
+          },
+        },
+      ],
+    );
+  }, timeout(60_000));
+
+  /** The same for a value the file does not export, whose name something it stars comes to export (D-65). */
+  test("an unexported value's name follows what the file's stars export", async () => {
+    const b = (name: string) => `export declare function ${name}(b: string): void;\n`;
+    await runLeaveJoin(
+      "given-up names",
+      { "a.d.ts": 'declare function f(a: number): void;\nexport * from "./b";\n', "b.d.ts": b("other"), "index.d.ts": 'export * from "./a";\n' },
+      ["a.d.ts", "b.d.ts", "index.d.ts"],
+      [
+        { name: "the star exports it", write: { "b.d.ts": b("f") }, changed: ["b.d.ts"], check: (dart) => expect(dart).toContain("void f_2(num a)") },
+        { name: "no longer", write: { "b.d.ts": b("other") }, changed: ["b.d.ts"], check: (dart) => expect(dart).toContain("void f(num a)") },
+      ],
+    );
+  }, timeout(60_000));
+
   // ~15 s of cold three.js compilations: `pnpm test:incremental` and CI.
   test.skipIf(process.env.DARTIFY_INCREMENTAL !== "1")("three.js edit sequence", async () => {
     await runCorpus("def_files/three", ["src/Three.Core.d.ts"], [

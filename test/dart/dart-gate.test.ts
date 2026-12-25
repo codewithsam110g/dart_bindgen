@@ -553,8 +553,9 @@ describe.skipIf(!ENABLED)("Dart acceptance gate", () => {
   }, 600_000);
 
   // HG-9 (RC2-001 to RC2-007, VFY-003): every name is read through a barrel, and the root's program calls a
-  // class that is both a named and the default export, whose `MyLib.MyLib` no runtime has.
-  test.each([["hg9", "hg9"], ["hg9_root", "hg9/root"]])("dart2js output binds what the runtime has through every export form: %s", (name, dir) => {
+  // class that is both a named and the default export, whose `MyLib.MyLib` no runtime has. HG-12 (CL5-001 to 004, 006
+  // to 008): names beside the ones TypeScript exports, and what a class inherits.
+  test.each([["hg9", "hg9"], ["hg9_root", "hg9/root"], ["hg12", "hg12"]])("dart2js output binds what the runtime has through every export form: %s", (name, dir) => {
     const source = `def_files/synthetic/${dir}`;
     mkdirSync(join(root, "web"), { recursive: true });
     copyFileSync(resolve(`${source}/main.dart`), join(root, "web", `${name}_main.dart`));

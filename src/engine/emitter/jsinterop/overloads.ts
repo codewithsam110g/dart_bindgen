@@ -193,7 +193,8 @@ export class OverloadNaming {
     return this.namesOf(declaration, context).get(member) ?? dartName(member);
   }
 
-  private declaringMemberOf(member: IRBindingName, context: JsEmitContext): Declaration | undefined {
+  /** The class or interface that declares a member. */
+  declaringMemberOf(member: IRBindingName, context: JsEmitContext): Declaration | undefined {
     if (!this.declaredMembers) {
       const declared = new Map<IRBindingName, Declaration>();
       for (const [fqn, group] of context.index.symbols) {
@@ -313,9 +314,9 @@ export class OverloadNaming {
  * The keyed names of every top-level function group of the program, against
  * every top-level name its file emits, and the keys themselves. The groups
  * mirror the semantic layer's: one group per FQN, every function facet of the
- * symbol in it. `numbered` answers with the numbered names; the backend builds
- * the index every library reads from the result, so the declaring library, its
- * barrels and its aliases agree (RC2-002).
+ * symbol in it. `numbered` answers with the numbered names; the result is what
+ * the backend asks `ExportNames.settle` for, whose answer the declaring
+ * library, its barrels and its aliases share (RC2-002).
  */
 export function keyedTopLevelNames(numbered: ProgramIndex): {
   names: Map<SymbolFacet, string>;
@@ -362,8 +363,9 @@ export function keyedTopLevelNames(numbered: ProgramIndex): {
     const counts = new Map<string, number>();
     for (const candidate of candidates) counts.set(candidate.name, (counts.get(candidate.name) ?? 0) + 1);
     for (const { facet, name } of candidates) {
-      // Every other top-level name of the file, and every other candidate
-      // with the same name, makes the candidate fall back (rule 4).
+      // Every other top-level name of the file and every other candidate
+      // with the same name makes the candidate fall back (rule 4). So does a
+      // name of the libraries that export it (D-65, `ExportNames.settle`).
       if (!taken.has(name) && counts.get(name) === 1) names.set(facet, name);
     }
   }

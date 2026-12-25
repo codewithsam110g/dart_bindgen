@@ -91,7 +91,7 @@ Measured on Dart SDK 3.13 (`package:js` 0.6.7 and `package:web` 1.1.2):
 | three.js (`Three.Core.d.ts`, 420 libraries) | 0 errors, 0 warnings in both targets (was 8,342 errors) |
 | `js_facade_gen` reference cases (90) | 64 parity, 19 deliberately improved, 2 differ, 5 out of scope, all analyzer-clean |
 | End-to-end runtime suite (`h3-js`, `three`, `leaflet`) | Generated Dart programs match the real JavaScript libraries at runtime in both targets |
-| 1,790-file stress corpus, both targets | No throws, no returned errors, no emission-error markers |
+| 1,802-file stress corpus, both targets | No throws, no returned errors, no emission-error markers |
 
 On `package:js`, the only analyzer output on the gated corpora is the expected
 `dart:html` deprecation info. On `dart:js_interop`, analyzer output is empty.
@@ -870,7 +870,7 @@ pnpm bench                # watch rebuild latency per corpus, each build verifie
 pnpm browser-types        # platform-type registry checked against the installed Dart SDK
 pnpm web-types            # js_interop's package:web registry checked against package:web
 pnpm real-packages        # both outputs on real npm packages (docs/v2-real-packages.md)
-pnpm test:stress          # the full 1,790-file corpus in both targets (opt-in, ~4 min)
+pnpm test:stress          # the full 1,802-file corpus in both targets (opt-in, ~4 min)
 pnpm exec tsc --noEmit
 pnpm build
 ```

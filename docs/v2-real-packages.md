@@ -173,14 +173,14 @@ the name of a native one (`NATIVE_NAME_CONFLICT`, the documented `--js-root`
 limitation), so the instrument gives it `--js-root monaco` for `package:js`
 output only.
 
-What is left in the `package:js` output on these packages: 276 infos
-(`DEPRECATED_MEMBER_USE`, `dart:html`), 16 `DOC_DIRECTIVE_UNKNOWN` (maplibre's
-`{@inheritDoc}`), and 4 `UNUSED_ELEMENT`, 1 `UNUSED_ELEMENT_PARAMETER` (chart.js's
-underscore-named overloads). The generator's diagnostics on the 26 packages:
+What is left in the `package:js` output on these packages: 273 infos
+(`DEPRECATED_MEMBER_USE`, `dart:html`) and 16 `DOC_DIRECTIVE_UNKNOWN` (maplibre's
+`{@inheritDoc}`). chart.js's underscore-named overloads, which were 5 unused
+private elements, are public since `HG-9` (HD-30). The generator's diagnostics on the 26 packages:
 `EXPORT_ROUTE_MISSING` 601, `HERITAGE_DROPPED` 568 (638 at `1.1.1`: a heritage
 written as an alias is now resolved), `HERITAGE_KIND_CONFLICT` 133,
-`BOUND_WIDENED` 119, `CONSTRUCT_SIGNATURE_UNSUPPORTED` 95, `HERITAGE_CYCLE` 36,
-`HERITAGE_MEMBER_CONFLICT` 17, `HERITAGE_DUPLICATE` 11, `NAMESPACE_REEXPORT_NOT_FORWARDED` 9,
+`BOUND_WIDENED` 123, `CONSTRUCT_SIGNATURE_UNSUPPORTED` 95, `HERITAGE_CYCLE` 36,
+`HERITAGE_MEMBER_CONFLICT` 17, `HERITAGE_DUPLICATE` 15, `NAMESPACE_REEXPORT_NOT_FORWARDED` 9,
 `HERITAGE_SHAPE_DROPPED` 5, `PUBLIC_NAME_UNAVAILABLE` 3, `EXPORT_PATH_CONFLICT` 2,
 `ANONYMOUS_DEFAULT_NOT_BOUND` 1, `MEMBER_KIND_CONFLICT` 1, `AMBIENT_MODULE_UNROOTED` 1.
 A supertype left out keeps every member name and signature a caller uses but is

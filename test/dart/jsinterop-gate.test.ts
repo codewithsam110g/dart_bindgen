@@ -62,6 +62,7 @@ const PROBES: { name: string; main: string; probe: string; expected: string; env
   { name: "i20", main: `${SYNTHETIC}/i20/js_interop/main.dart`, probe: `${SYNTHETIC}/i20/probe.js`, expected: `${SYNTHETIC}/i20/main.expected` },
   { name: "hg9", main: `${SYNTHETIC}/hg9/js_interop/main.dart`, probe: `${SYNTHETIC}/hg9/probe.js`, expected: `${SYNTHETIC}/hg9/main.expected` },
   { name: "hg9_root", main: `${SYNTHETIC}/hg9/root/js_interop/main.dart`, probe: `${SYNTHETIC}/hg9/root/probe.js`, expected: `${SYNTHETIC}/hg9/root/main.expected` },
+  { name: "hg12", main: `${SYNTHETIC}/hg12/js_interop/main.dart`, probe: `${SYNTHETIC}/hg12/probe.js`, expected: `${SYNTHETIC}/hg12/main.expected` },
   { name: "keys", main: `${TEXT}/runtime/js_interop/main.dart`, probe: `${TEXT}/runtime/probe.js`, expected: `${TEXT}/runtime/main.expected` },
   { name: "jsutil", main: `${TEXT}/jsutil/js_interop/main.dart`, probe: `${TEXT}/jsutil/probe.js`, expected: `${TEXT}/jsutil/main.expected` },
   { name: "jsutil_root", main: `${TEXT}/jsutil/js_interop/main_root.dart`, probe: `${TEXT}/jsutil/probe.js`, expected: `${TEXT}/jsutil/main_root.expected` },

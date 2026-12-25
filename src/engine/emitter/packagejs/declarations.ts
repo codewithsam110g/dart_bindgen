@@ -1708,26 +1708,6 @@ function inheritedKindsOf(type: IRType, context: EmitContext, into: Map<string, 
   }
 }
 
-/** Every kind each instance name has in a declaration and its kept supertypes, renamed or not, platform classes included. */
-function memberKinds(
-  declaration: IRClass | IRInterface,
-  context: EmitContext,
-  into = new Map<string, Set<MemberKind>>(),
-  seen = new Set<IRClass | IRInterface>(),
-): Map<string, Set<MemberKind>> {
-  if (seen.has(declaration)) return into;
-  seen.add(declaration);
-  ownKinds(declaration, into);
-  for (const parent of parentsOf(declaration, context)) {
-    for (const [name, set] of hostKinds(parent, context) ?? []) into.set(name, new Set([...(into.get(name) ?? []), ...set]));
-    const ir = heritageTarget(parent, context)?.facet.ir;
-    if (ir && (ir.kind === IRDeclKind.Class || ir.kind === IRDeclKind.Interface)) {
-      memberKinds(ir as IRClass | IRInterface, context, into, seen);
-    }
-  }
-  return into;
-}
-
 function kindConflict(
   kept: ReadonlyMap<string, ReadonlySet<MemberKind>>,
   candidate: ReadonlyMap<string, ReadonlySet<MemberKind>>,
@@ -1873,7 +1853,10 @@ interface MemberSignature {
   context: EmitContext;
 }
 
-/** Every instance member a supertype has, own and inherited, by JavaScript name. */
+/**
+ * Every instance member a supertype has, own and inherited, by JavaScript name. One that moved to an extension
+ * (`renameMembers`) is none: the class body has the member of the class above it.
+ */
 function memberSignatures(type: IRType, env: EmitContext): Map<string, MemberSignature[]> {
   const signatures = new Map<string, MemberSignature[]>();
   const target = heritageTarget(type, env);
@@ -1888,7 +1871,10 @@ function memberSignatures(type: IRType, env: EmitContext): Map<string, MemberSig
   const add = (name: string, signature: MemberSignature) => {
     signatures.set(name, [...(signatures.get(name) ?? []), signature]);
   };
-  const own = (member: IRBindingName & { isStatic?: boolean }) => !member.isStatic && !isComputed(member);
+  const { renamed } = factsOf(env.index);
+  // Deciding a type's heritage decides which of its members move.
+  parentsOf(declaration, context);
+  const own = (member: Member) => !member.isStatic && !isComputed(member) && !renamed.has(member);
   for (const method of declaration.methods) {
     if (own(method)) add(jsName(method), { method, context, entry: { member: method, kind: "method", context, owner: declaration } });
   }
@@ -1904,7 +1890,7 @@ function memberSignatures(type: IRType, env: EmitContext): Map<string, MemberSig
   for (const getter of declaration.getAccessors) if (own(getter)) add(jsName(getter), { type: getter.type, context });
   for (const [name, entries] of inheritedMembers(declaration, context)) {
     for (const entry of entries) {
-      if (entry.viaShape || entry.kind === "setter") continue;
+      if (entry.viaShape || entry.kind === "setter" || renamed.has(entry.member)) continue;
       const member = entry.member as IRMethod & IRProperties & IRGetAccessor;
       if (entry.kind === "method") add(name, { method: member, context: entry.context, entry });
       else add(name, { type: entry.kind === "property" && (member as IRProperties).isOptional ? { ...member.type, isNullable: true } : member.type, context: entry.context });
@@ -2018,12 +2004,13 @@ function decideHeritage(declaration: IRClass | IRInterface, fqn: string, request
 
   const absorb = (type: IRType): void => {
     inheritedKindsOf(type, env, inheritedKinds);
-    for (const [name, set] of hostKinds(type, env) ?? []) kinds.set(name, new Set([...(kinds.get(name) ?? []), ...set]));
-    const ir = heritageTarget(type, env)?.facet.ir;
-    if (ir && (ir.kind === IRDeclKind.Class || ir.kind === IRDeclKind.Interface)) {
-      for (const [name, set] of memberKinds(ir as IRClass | IRInterface, env)) {
-        kinds.set(name, new Set([...(kinds.get(name) ?? []), ...set]));
-      }
+    for (const [name, set] of inheritedKinds) {
+      // A member of the other kind than the `extends` class has moves to the type's extension (`renameMembers`): what
+      // its class body has is the superclass's.
+      const own = kinds.get(name) ?? new Set<MemberKind>();
+      const moves = type === kept.extendsType && ![...own].some((kind) => set.has(kind));
+      if (moves) ownNames.delete(name);
+      kinds.set(name, new Set([...(moves ? [] : own), ...set]));
     }
     const ancestry = new Map<string, string>();
     genericAncestry(type, env, ancestry);
@@ -2062,7 +2049,9 @@ function decideHeritage(declaration: IRClass | IRInterface, fqn: string, request
     }
     const ir = target?.facet.ir;
     if (ir && (ir.kind === IRDeclKind.Class || ir.kind === IRDeclKind.Interface)) {
-      const clash = kindConflict(kinds, memberKinds(ir as IRClass | IRInterface, env));
+      const brought = new Map<string, Set<MemberKind>>();
+      inheritedKindsOf(type, env, brought);
+      const clash = kindConflict(kinds, brought);
       if (clash !== undefined) {
         return { code: "HERITAGE_KIND_CONFLICT", detail: `member ${clash} is a method in one and a property or accessor in the other, which Dart forbids` };
       }
@@ -2180,7 +2169,7 @@ function renameMembers(
       names.set(name, free);
     }
     renamed.set(member, free);
-    if (!reserved(member)) kept.renamedMembers.push({ name, renamed: free, ...(inherited.has(jsName(member)) && jsName(member) === name ? {} : { hidden: true }) });
+    if (!reserved(member) && !kept.renamedMembers.some((entry) => entry.renamed === free)) kept.renamedMembers.push({ name, renamed: free, ...(inherited.has(jsName(member)) && jsName(member) === name ? {} : { hidden: true }) });
   }
 }
 
