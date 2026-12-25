@@ -32,7 +32,7 @@ Tested adversarial `.d.ts` inputs and options against all new `2.0.0` emitters (
 - **Current tree + `v1.1.1..HEAD` git history (`git log -p v1.1.1..HEAD -- ':!pnpm-lock.yaml'`):**
   - Credential/token/key pattern scan (`ghp_`, `github_pat_`, `AKIA*`, `sk-*`, private key headers, Bearer tokens): **Verified correct** — **0 hits**.
   - AI attribution scan (D-04) across commits, `src/`, `tools/`, `test/`, public docs: **Verified correct** — **0 hits**.
-  - Local machine paths / hostnames: **0 hits** in `src/`, `tools/`, `test/`, `README.md`, `CHANGELOG.md`; no user home paths (`/Users/...`) or build hostnames (`linuxbox`/`winbox`/`homelab`) anywhere. Internal milestone briefs (`docs/milestones/{EXP,I-04,I-08,I-09,I-10,I-20,OVL,PJS,BND-2}.md`) still reference local scratch paths `<the pinned 26 packages>` and `/tmp/bnd2-work/repro/` (noted in `RC2-023`).
+  - Local machine paths / hostnames: **0 hits** in `src/`, `tools/`, `test/`, `README.md`, `CHANGELOG.md`; no user home paths (`/Users/...`) or build host names anywhere. Internal milestone briefs (`docs/milestones/{EXP,I-04,I-08,I-09,I-10,I-20,OVL,PJS,BND-2}.md`) still reference local scratch paths `<the pinned 26 packages>` and `/tmp/bnd2-work/repro/` (noted in `RC2-023`).
 - **Privacy / data flows:** `dart_bindgen` performs zero network I/O at runtime (confirmed statically across `src/`).
 
 ---

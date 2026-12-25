@@ -22,4 +22,5 @@ All names are lowercase with `-` for `_`.
 
 - The reproductions (`repro/`) stay in the git-ignored `/audit/`. The HG briefs turn them into fixtures and tests.
 - Local folder prefixes were removed, so paths are relative to the repository. The folder of the 26 pinned packages and the
-  skill folder are written as placeholders. Nothing else in the text was changed.
+  skill folder are written as placeholders. The names of build hosts were removed from
+  the security report. Nothing else in the text was changed.
