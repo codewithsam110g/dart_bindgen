@@ -13,14 +13,12 @@ log. `docs/README.md` is the index (reference data, corpora). Refer to decisions
 one instead. `D-01`–`D-07` and `I-01`–`I-15` also exist as pre-D3 **finding** IDs in
 `docs/hardening/stage-register/`; outside it a bare `D-NN` / `I-NN` is a decision / issue (D-17).
 
-**Where things stand:** `1.0.0` (`package:js`, PR #2) and `1.1.0` / `1.1.1` (`--target js_interop`, PR #3) are merged
-on `main` and published on npm. S0–S6, HG-1–HG-8, the perf/profile pass, and release audit `03-release-62f9beb` + fix
-round are complete. In progress: `2.0.0`, not yet published. Its briefs are done (`API-1`–`API-3`: public API,
-generated-name rename, `js_interop` default, D-40, D-42, D-43; `PJS`: `package:js` output that compiles, D-44, D-48,
-D-49; `I-04`, `I-08`, `I-09`, `I-10`, `I-11`, `I-20`, `STR`, `WIN`, `WFX`, `OVL`, `EXP`); release audit 04
-and its closing audit 05 are fixed (`HG-9`–`HG-12`), and what is left is to publish it. Then `API-W` (`2.1.0` watch session API), `L1` and `L2`. Status:
-`docs/roadmap.md`; register: `docs/hardening/findings.md`. Do not re-derive findings from scratch; a new defect gets a
-new ID in the register, not only a mention in chat.
+**Where things stand:** `1.0.0` (`package:js`), `1.1.0` / `1.1.1` (`--target js_interop`) and `2.0.0` / `2.0.1` (library API,
+`js_interop` default, `package:js` output that compiles, exports that match TypeScript's) are on `main` and npm. The
+hardening rounds HG-1–HG-12 and audits 01 to 05 are closed. The bindings repository has released 22 packages; the site is
+the next launch. Then `API-W` (`2.1.0` watch session API), `L1` and `L2`. Status: `docs/roadmap.md`; register:
+`docs/hardening/findings.md`. Do not re-derive findings from scratch; a new defect gets a new ID in the register, not only a
+mention in chat.
 
 ## Non-negotiables
 
