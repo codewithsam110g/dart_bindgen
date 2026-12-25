@@ -24,7 +24,7 @@
  * compiler state (task 4.11). Its output is identical to a fresh
  * `Transpiler.render()` (`test/watch.test.ts`).
  */
-import { existsSync, statSync } from "fs";
+import { existsSync, lstatSync, statSync } from "fs";
 import { mkdir, rm, writeFile } from "fs/promises";
 import { dirname, join, resolve } from "path";
 import { createNodeFileSystem, toCorePath } from "./api/node";
@@ -575,6 +575,22 @@ export class WatchSession {
     const target = toCorePath(resolve(path));
     const under = (file: string) => file === target || file.startsWith(`${target}/`);
     return [...this.links.keys()].some(under) || [...(this.liveFiles ?? [])].some(under);
+  }
+
+  /**
+   * The symbolic links the last build read a file through, each as the link
+   * itself (`node_modules/pkg`, not a file below it).
+   */
+  public linkPaths(): string[] {
+    const seen = new Set<string>();
+    const found: string[] = [];
+    for (const file of this.links.keys()) {
+      for (let path = file; !seen.has(path); path = dirname(path)) {
+        seen.add(path);
+        if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) found.push(path);
+      }
+    }
+    return found.sort();
   }
 
   /**

@@ -64,7 +64,7 @@ risks and suggestions `RS-NN` in [../issues.md](../issues.md) were triaged on 20
 fixed; the remaining 19 deferred / documented as known limitations).
 
 **The `2.0.0` round (agreed with the user on 2026-12-25).** The fix set is every finding of
-[04-release-7f6e6e8](audits/04-release-7f6e6e8/README.md), `RC2-001`–`RC2-024`, plus `VFY-003`, all before `2.0.0` is
+[04-release-7f6e6e8](audits/04-release-7f6e6e8/README.md), `RC2-001`–`RC2-024`, plus `VFY-003` and `VFY-004` (found by CI after HG-11 was merged), all before `2.0.0` is
 published, because names and exports freeze there. It is done by HG-9, HG-10 and HG-11, and a closing audit by a fresh
 outside session checks the fixed code.
 
@@ -92,7 +92,7 @@ outside session checks the fixed code.
 | HG-8 | Records, tests and docs; every documented number re-measured last | CA-21, CA-22, CA-23, CA-24, CA-27, CA-28, CA-29 | HD-09, HD-10, HD-29 | Done 2026-12-12 — [brief](milestones/HG-8.md) (also `PLN-013`, found by the HD-10 validator) |
 | HG-9 | `2.0.0` names, exports and merging, both outputs (high: RC2-001, RC2-002, RC2-007) | RC2-001 to RC2-007, RC2-018, VFY-003 | HD-30 | Done 2026-12-25 — [brief](milestones/HG-9.md) |
 | HG-10 | `2.0.0` `package:js` backend | RC2-010, RC2-011, RC2-012, RC2-014, RC2-015, RC2-016 | D-63 | Done 2026-12-25 — [brief](milestones/HG-10.md) |
-| HG-11 | `2.0.0` watch mode, API paths, inferred types, dependencies, docs and tests (high: RC2-009) | RC2-008, RC2-009, RC2-013, RC2-017, RC2-019 to RC2-024 | HD-30, D-64 | Done 2026-12-25 — [brief](milestones/HG-11.md) |
+| HG-11 | `2.0.0` watch mode, API paths, inferred types, dependencies, docs and tests (high: RC2-009) | RC2-008, RC2-009, RC2-013, RC2-017, RC2-019 to RC2-024, VFY-004 | HD-30, D-64 | Done 2026-12-25 — [brief](milestones/HG-11.md) |
 
 Duplicates (`CA-10`, `DAR-004`, `DAR-012`, `DAR-014`, `DAR-018`, `DAR-019`, `DAR-020`, `DAR-022`) close with their twin
 in the same brief. `CA-33` was fixed at D3 adoption. Briefs are written one at a time with `/d3-brief HG-N`.

@@ -69,7 +69,7 @@ All notable changes to this project will be documented in this file.
   under each of those names.
 - Watch output equals a cold build after an edit that changes a type taken from
   another value, in the same file or through imports, and after a linked package
-  is removed or points somewhere else (D-64).
+  is removed, put back or points somewhere else (D-64), on Linux with Node 22 too.
 - Members written with `null`, `undefined`, a `bigint` or an optional value get
   their type instead of a placeholder.
 - `package:js`: generic overrides, renamed members and class cycles compile at

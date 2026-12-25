@@ -470,24 +470,36 @@ describe("watch mode reports like a one-shot run", () => {
     }
   }, 90_000);
 
-  // A link's removal is reported as the link alone, not as a `.ts` file (D-16). Windows needs a privilege to link.
-  test.skipIf(process.platform === "win32")("removing a linked package rebuilds", async () => {
+  // A link's removal is reported as the link alone, not as a `.ts` file (D-16), and by Node 22 on Linux not at all
+  // (VFY-004). Windows needs a privilege to link.
+  test.skipIf(process.platform === "win32")("removing, restoring and reinstalling a linked package rebuilds", async () => {
     const root = await project({
       "store/pkg/index.d.ts": "export interface Dep { x: number }\n",
       "proj/main.d.ts": 'import { Dep } from "pkg";\nexport declare const d: Dep;\n',
       "proj/node_modules/.keep": "",
     });
-    symlinkSync(join(root, "store/pkg"), join(root, "proj/node_modules/pkg"));
+    const link = () => symlinkSync(join(root, "store/pkg"), join(root, "proj/node_modules/pkg"));
+    link();
+    const mainHas = (text: string) => async () => (await readFile(join(root, "watched/main.dart"), "utf8")).includes(text);
     let stdout = "";
     const child: ChildProcess = spawn(process.execPath, [cli, "-d", "proj/main.d.ts", "-o", "watched", "-w"], { cwd: root });
     child.stdout!.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
     try {
       await until(() => stdout.includes("Watching"), "the initial build");
       await rm(join(root, "proj/node_modules/pkg"));
-      await until(
-        async () => (await readFile(join(root, "watched/main.dart"), "utf8")).includes("typedef Dep"),
-        "main.dart without the package",
-      );
+      await until(mainHas("typedef Dep"), "main.dart without the package");
+      link();
+      await until(mainHas("show Dep"), "main.dart with the package again");
+
+      // The directory the links are in goes and comes back, as a reinstall does it.
+      await rm(join(root, "proj/node_modules"), { recursive: true });
+      await until(mainHas("typedef Dep"), "main.dart without node_modules");
+      await mkdir(join(root, "proj/node_modules"));
+      await new Promise((done) => setTimeout(done, 400));
+      link();
+      await until(mainHas("show Dep"), "main.dart after the reinstall");
+      await rm(join(root, "proj/node_modules/pkg"));
+      await until(mainHas("typedef Dep"), "main.dart without the package, after the reinstall");
     } finally {
       child.kill("SIGTERM");
       await new Promise((done) => child.once("exit", done));

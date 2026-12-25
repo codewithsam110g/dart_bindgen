@@ -5,7 +5,7 @@
  * common directory. Native paths throughout: the session works on disk.
  */
 import path from "path";
-import { watch } from "fs";
+import { existsSync, realpathSync, statSync, watch } from "fs";
 import type { CliOptions } from "./cliOptions";
 import { reportRun } from "./reporting/run";
 import { isInside } from "./reporting/path";
@@ -55,11 +55,19 @@ export async function runWatch(files: string[], options: CliOptions): Promise<vo
       try {
         report(`Rebuilt (${changed.map((file) => path.relative(process.cwd(), file)).join(", ")})`, await session.build(changed));
         watchImports();
+        watchLinks();
       } catch (error) {
         console.error("Rebuild failed:", error instanceof Error ? error.message : error);
       }
     });
   };
+  const queue = (changedPath: string) => {
+    pending.add(changedPath);
+    clearTimeout(timer);
+    timer = setTimeout(flush, 25);
+  };
+  // Every link inside the inputs' directory a build has read through.
+  const linked = new Set<string>();
   const changedUnder = (directory: string) => (_: unknown, fileName: string | Buffer | null) => {
     // `.ts`, `.mts` and `.cts`: declaration inputs and the files they import.
     if (!fileName) return;
@@ -69,11 +77,10 @@ export async function runWatch(files: string[], options: CliOptions): Promise<vo
     if (
       !/\.[cm]?ts$/.test(changedPath) &&
       !/(^|[\\/])node_modules([\\/]|$)/.test(fileName.toString()) &&
+      !linked.has(changedPath) &&
       !session.readsThrough(changedPath)
     ) return;
-    pending.add(changedPath);
-    clearTimeout(timer);
-    timer = setTimeout(flush, 25);
+    queue(changedPath);
   };
   watch(root, { recursive: true }, changedUnder(root));
   // A file the program imports from outside the inputs' directory (not from
@@ -90,7 +97,41 @@ export async function runWatch(files: string[], options: CliOptions): Promise<vo
       }
     }
   };
+  // Linux has no recursive watch, and Node 22's own does not report that a link
+  // was removed or put back, so there each link's directory is watched too. A
+  // directory that was removed and made again needs a new watcher, and a link
+  // that changed before its watcher existed is queued.
+  const linkDirectories = new Map<string, { identity: string; watcher: ReturnType<typeof watch> }>();
+  const realRoot = realpathSync(root);
+  const watchLinks = () => {
+    const current = new Set(session.linkPaths().map((link) => path.resolve(link)));
+    for (const link of current) {
+      const directory = path.dirname(link);
+      if (isInside(root, directory) || isInside(realRoot, directory)) linked.add(link);
+    }
+    if (process.platform === "darwin" || process.platform === "win32") return;
+    for (const directory of new Set([...linked].map((link) => path.dirname(link)))) {
+      const stats = statSync(directory, { throwIfNoEntry: false });
+      // An inode number alone may be given to the next directory made.
+      const identity = stats && `${stats.ino}:${stats.birthtimeMs}`;
+      const held = linkDirectories.get(directory);
+      if (held?.identity === identity) continue;
+      held?.watcher.close();
+      linkDirectories.delete(directory);
+      if (identity === undefined) continue;
+      try {
+        linkDirectories.set(directory, { identity, watcher: watch(directory, changedUnder(directory)) });
+      } catch {
+        // It vanished meanwhile: the next build looks again.
+        continue;
+      }
+      for (const link of linked) {
+        if (path.dirname(link) === directory && existsSync(link) !== current.has(link)) queue(link);
+      }
+    }
+  };
   watchImports();
+  watchLinks();
   console.log(`Watching ${path.relative(process.cwd(), root) || "."} for changes (Ctrl+C to stop)`);
   await new Promise(() => undefined);
 }
