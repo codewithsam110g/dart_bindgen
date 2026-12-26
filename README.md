@@ -11,6 +11,14 @@ pipeline and IR.
 [![license](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![made with ts-morph](https://img.shields.io/badge/made%20with-ts--morph-563d7c.svg)](https://ts-morph.com/)
 
+The website is [dart-bindgen.ssrk.dev](https://dart-bindgen.ssrk.dev). You can
+[generate bindings in your browser](https://dart-bindgen.ssrk.dev/generator)
+there without installing anything, play with
+[eight demos](https://dart-bindgen.ssrk.dev/demos) written in Dart on real
+JavaScript libraries, and find
+[ready-made bindings](https://dart-bindgen.ssrk.dev/bindings) for 22 npm
+libraries, such as three.js, Leaflet and chart.js.
+
 ```bash
 npm install -g dart_bindgen
 
